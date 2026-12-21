@@ -1,0 +1,26 @@
+{
+  "suite": "atd_eval",
+  "pass": false,
+  "elapsed_s": 16.94,
+  "reference_fixture": {
+    "pass": false,
+    "chunks": 26,
+    "matches": 26,
+    "exact_match_rate": 1.0,
+    "step_p50_ms": 261.4,
+    "step_p95_ms": 264.28,
+    "realtime_headroom_x": 1.22,
+    "sample_mismatches": []
+  },
+  "full_duplex_checks": {
+    "pass": true,
+    "silence_no_false_trigger": true,
+    "speech_turn_taken_and_end": true,
+    "eot_unique_tokens": [
+      "<|background_user_silent|>",
+      "<|background_user_speak|>",
+      "<|user_turn_end|>",
+      "<|user_turn_taken|>"
+    ]
+  }
+}

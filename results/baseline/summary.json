@@ -1,0 +1,27 @@
+{
+  "started_at": "2026-12-21T00:55:10Z",
+  "suites": {
+    "voice_gate": {
+      "pass": false,
+      "elapsed_s": 48.8,
+      "rc": 1
+    },
+    "atd_eval": {
+      "pass": false,
+      "elapsed_s": 17.1,
+      "rc": 1
+    },
+    "tts_eval": {
+      "pass": false,
+      "elapsed_s": 128.8,
+      "rc": 1
+    },
+    "voicebench_eval": {
+      "pass": true,
+      "elapsed_s": 237.6,
+      "rc": 0
+    }
+  },
+  "pass": false,
+  "total_elapsed_s": 432.3
+}

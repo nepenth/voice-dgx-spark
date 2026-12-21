@@ -1,0 +1,78 @@
+{
+  "suite": "voice_gate",
+  "pass": false,
+  "elapsed_s": 48.62,
+  "health": {
+    "pass": true,
+    "thinker_model": "fish-realtime1-mini-thinker",
+    "tts_model": "qwen3-tts-12hz-1.7b-base",
+    "atd_vram_gib": 9.28,
+    "voices": [
+      "atlas_male"
+    ]
+  },
+  "concurrent_tts": {
+    "pass": false,
+    "clauses": [
+      {
+        "clause": 0,
+        "wall_s": 9.83,
+        "audio_s": 11.52,
+        "rtf": 0.853
+      },
+      {
+        "clause": 1,
+        "wall_s": 9.13,
+        "audio_s": 10.72,
+        "rtf": 0.851
+      }
+    ]
+  },
+  "parallel_tools": {
+    "pass": true,
+    "wall_ms": 2149.1,
+    "tool_calls": [
+      "ha_climate_set_temp",
+      "ha_light_turn_off"
+    ]
+  },
+  "atd_e2e": {
+    "pass": false,
+    "events": [
+      "input_audio_buffer.speech_started",
+      "input_audio_buffer.speech_stopped",
+      "input_audio_buffer.committed"
+    ],
+    "ttfa_ms": 2453.4,
+    "audio_s": 1.92,
+    "text": "Two plus two is four."
+  },
+  "warm_multiturn": {
+    "pass": false,
+    "turns": [
+      {
+        "ttfa_ms": 1951.0,
+        "audio_s": 2.32,
+        "text": "The capital of Oregon is Salem."
+      },
+      {
+        "ttfa_ms": 687.8,
+        "audio_s": 3.36,
+        "text": "The state directly north of Oregon is Washington."
+      },
+      {
+        "ttfa_ms": 883.2,
+        "audio_s": 5.2,
+        "text": "The Columbia River is one famous river that runs along Oregon's northern border."
+      }
+    ]
+  },
+  "summary_pacing_rms": {
+    "pass": false,
+    "ttfa_ms": 1039.8,
+    "wall_s": 15.84,
+    "audio_s": 26.88,
+    "queued_at_done_s": 12.08,
+    "min_2s_rms": 10.7
+  }
+}

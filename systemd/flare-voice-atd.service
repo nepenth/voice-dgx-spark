@@ -1,0 +1,29 @@
+[Unit]
+Description=Hyperflare Voice ATD (Fish realtime1-mini-atd, 320 ms semantic turns)
+After=network-online.target flare-voice-tts.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+Nice=5
+User=flare
+Group=flare
+WorkingDirectory=/opt/flare-voice
+Environment=ATD_MODEL_DIR=/var/cache/flare-voice/models/fishaudio--realtime1-mini-atd
+Environment=ATD_PREROLL_CHUNKS=4
+Environment=HF_HUB_OFFLINE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=PYTHONPATH=/opt/flare-voice/atd_deps
+Environment=TRITON_CACHE_DIR=/var/cache/flare-voice/triton
+# Adjust the Python path to an environment containing numpy and torch.
+# Pin to a single Cortex-X925 P-core (core 19 on GB10) with Nice=5 so primary LLM
+# retains strict scheduling priority while ATD cuts eager launch overhead 2.15x.
+# Install pure-Triton fla-core + einops into /opt/flare-voice/atd_deps.
+ExecStart=/usr/bin/taskset -c 19 /opt/flare/.venv/bin/python /opt/flare-voice/atd_server.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

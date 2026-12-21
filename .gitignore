@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+*.env
+!*.env.example
+tools.toml
+publisher.json
+trust.toml
+.privacy-blocklist.local
+results/latest/
+results-recovered/

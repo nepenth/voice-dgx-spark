@@ -1,0 +1,54 @@
+{
+  "suite": "voicebench_and_bba",
+  "pass": true,
+  "elapsed_s": 193.9,
+  "macro_accuracy_pct": 62.25,
+  "total_items": 400,
+  "total_errors": 0,
+  "splits": [
+    {
+      "name": "voicebench_openbookqa",
+      "dataset": "hlt-lab/voicebench:openbookqa/test",
+      "total": 100,
+      "evaluated": 100,
+      "errors": 0,
+      "correct": 92,
+      "accuracy_pct": 92.0,
+      "lat_p50_ms": 476.3,
+      "elapsed_s": 38.6
+    },
+    {
+      "name": "voicebench_mmsu_engineering",
+      "dataset": "hlt-lab/voicebench:mmsu/engineering",
+      "total": 100,
+      "evaluated": 100,
+      "errors": 0,
+      "correct": 71,
+      "accuracy_pct": 71.0,
+      "lat_p50_ms": 510.3,
+      "elapsed_s": 42.8
+    },
+    {
+      "name": "voicebench_sdqa_usa",
+      "dataset": "hlt-lab/voicebench:sd-qa/usa",
+      "total": 100,
+      "evaluated": 100,
+      "errors": 0,
+      "correct": 46,
+      "accuracy_pct": 46.0,
+      "lat_p50_ms": 525.4,
+      "elapsed_s": 38.3
+    },
+    {
+      "name": "big_bench_audio",
+      "dataset": "ArtificialAnalysis/big_bench_audio:default/train",
+      "total": 100,
+      "evaluated": 100,
+      "errors": 0,
+      "correct": 40,
+      "accuracy_pct": 40.0,
+      "lat_p50_ms": 770.5,
+      "elapsed_s": 74.2
+    }
+  ]
+}

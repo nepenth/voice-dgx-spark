@@ -1,0 +1,78 @@
+{
+  "suite": "voice_gate",
+  "pass": true,
+  "elapsed_s": 31.93,
+  "health": {
+    "pass": true,
+    "thinker_model": "fish-realtime1-mini-thinker",
+    "tts_model": "qwen3-tts-12hz-1.7b-base",
+    "atd_vram_gib": 9.27,
+    "voices": [
+      "atlas_male"
+    ]
+  },
+  "concurrent_tts": {
+    "pass": true,
+    "clauses": [
+      {
+        "clause": 0,
+        "wall_s": 4.35,
+        "audio_s": 11.52,
+        "rtf": 0.378
+      },
+      {
+        "clause": 1,
+        "wall_s": 4.1,
+        "audio_s": 10.72,
+        "rtf": 0.382
+      }
+    ]
+  },
+  "parallel_tools": {
+    "pass": true,
+    "wall_ms": 939.0,
+    "tool_calls": [
+      "ha_climate_set_temp",
+      "ha_light_turn_off"
+    ]
+  },
+  "atd_e2e": {
+    "pass": true,
+    "events": [
+      "input_audio_buffer.speech_started",
+      "input_audio_buffer.speech_stopped",
+      "input_audio_buffer.committed"
+    ],
+    "ttfa_ms": 349.6,
+    "audio_s": 2.56,
+    "text": "Two plus two is four."
+  },
+  "warm_multiturn": {
+    "pass": true,
+    "turns": [
+      {
+        "ttfa_ms": 864.5,
+        "audio_s": 2.56,
+        "text": "The capital of Oregon is Salem."
+      },
+      {
+        "ttfa_ms": 876.9,
+        "audio_s": 3.04,
+        "text": "Washington is directly north of Oregon."
+      },
+      {
+        "ttfa_ms": 934.6,
+        "audio_s": 4.32,
+        "text": "The Columbia River is one of Oregon's most famous rivers."
+      }
+    ]
+  },
+  "summary_pacing_rms": {
+    "pass": true,
+    "ttfa_ms": 388.2,
+    "wall_s": 17.43,
+    "audio_s": 29.12,
+    "queued_at_done_s": 12.08,
+    "min_2s_rms": 1021.7
+  }
+}

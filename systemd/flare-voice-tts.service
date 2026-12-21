@@ -1,0 +1,25 @@
+[Unit]
+Description=Hyperflare Voice TTS (Qwen3-TTS 12Hz 1.7B)
+After=network-online.target flare-voice-thinker-r1.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=flare
+Group=flare
+WorkingDirectory=/var/lib/flare-voice
+Environment=HOME=/var/lib/flare-voice
+Environment=XDG_CACHE_HOME=/var/lib/flare-voice/.cache
+OOMScoreAdjust=500
+LimitNOFILE=1048576
+LimitMEMLOCK=infinity
+# Publisher/trust files are local, root-owned configuration; do not commit them.
+ExecStart=/usr/bin/taskset -c 0-4,10-14 /opt/flare/bin/flare-voice-tts run qwen3-tts-1.7b-base@gb10-tp1-202612171717 --gpus 0 --host 127.0.0.1 --port 8021 --no-advertise --served-model-name qwen3-tts-12hz-1.7b-base --core-cache /var/cache/flare-voice/cores --audio-voices-dir /var/lib/flare-voice/voice-store --publisher-keys /etc/flare-voice/publisher.json --trust-store /etc/flare-voice/trust.toml --memory-limit -2.5G --kv-cache-limit 8192
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

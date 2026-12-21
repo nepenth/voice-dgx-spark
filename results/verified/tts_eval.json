@@ -1,0 +1,193 @@
+{
+  "suite": "tts_eval",
+  "pass": true,
+  "elapsed_s": 58.5,
+  "prompts": 20,
+  "mean_rtf": 0.362,
+  "p95_rtf": 0.367,
+  "roundtrip_wer_pct": 5.1,
+  "min_rms": 742.8,
+  "max_clip_pct": 0.0,
+  "items": [
+    {
+      "idx": 0,
+      "audio_s": 4.8,
+      "wall_s": 1.76,
+      "rtf": 0.366,
+      "rms": 1912.5,
+      "wer_pct": 0.0,
+      "hyp": "The capital of Oregon is Salem, located in the Willamette Valley."
+    },
+    {
+      "idx": 1,
+      "audio_s": 5.68,
+      "wall_s": 2.05,
+      "rtf": 0.361,
+      "rms": 1776.8,
+      "wer_pct": 0.0,
+      "hyp": "Turn off the living room lamp and set the thermostat to sixty-eight degrees."
+    },
+    {
+      "idx": 2,
+      "audio_s": 6.8,
+      "wall_s": 2.44,
+      "rtf": 0.359,
+      "rms": 1608.3,
+      "wer_pct": 33.33,
+      "hyp": "Voice Version 2 runs at 76 tokens per second with 57 millisecond latency."
+    },
+    {
+      "idx": 3,
+      "audio_s": 5.52,
+      "wall_s": 2.0,
+      "rtf": 0.362,
+      "rms": 1764.9,
+      "wer_pct": 0.0,
+      "hyp": "Please remind me at three thirty tomorrow afternoon to check the backup logs."
+    },
+    {
+      "idx": 4,
+      "audio_s": 4.96,
+      "wall_s": 1.81,
+      "rtf": 0.364,
+      "rms": 1834.7,
+      "wer_pct": 0.0,
+      "hyp": "The Columbia River forms much of the border between Oregon and Washington."
+    },
+    {
+      "idx": 5,
+      "audio_s": 6.4,
+      "wall_s": 2.3,
+      "rtf": 0.36,
+      "rms": 1572.7,
+      "wer_pct": 20.0,
+      "hyp": "Memory headroom stays above 40 gigabytes on node one and 27 on node two."
+    },
+    {
+      "idx": 6,
+      "audio_s": 4.24,
+      "wall_s": 1.55,
+      "rtf": 0.366,
+      "rms": 1896.2,
+      "wer_pct": 0.0,
+      "hyp": "Can you summarize the latest release notes in two short sentences?"
+    },
+    {
+      "idx": 7,
+      "audio_s": 5.68,
+      "wall_s": 2.05,
+      "rtf": 0.361,
+      "rms": 1716.7,
+      "wer_pct": 0.0,
+      "hyp": "Flight four hundred twelve departs gate twelve at nine forty-five in the morning."
+    },
+    {
+      "idx": 8,
+      "audio_s": 5.68,
+      "wall_s": 2.05,
+      "rtf": 0.361,
+      "rms": 1812.9,
+      "wer_pct": 16.67,
+      "hyp": "Thermal limits remained steady at 64 degrees Celsius under sustained load."
+    },
+    {
+      "idx": 9,
+      "audio_s": 5.2,
+      "wall_s": 1.88,
+      "rtf": 0.362,
+      "rms": 1647.9,
+      "wer_pct": 0.0,
+      "hyp": "Hello. How can I help you with your home automation setup today?"
+    },
+    {
+      "idx": 10,
+      "audio_s": 5.12,
+      "wall_s": 1.86,
+      "rtf": 0.363,
+      "rms": 1887.0,
+      "wer_pct": 0.0,
+      "hyp": "Yes, the front door is locked and all downstairs lights are currently turned off."
+    },
+    {
+      "idx": 11,
+      "audio_s": 6.48,
+      "wall_s": 2.34,
+      "rtf": 0.361,
+      "rms": 1849.3,
+      "wer_pct": 0.0,
+      "hyp": "Artificial intelligence benchmarks should always measure both accuracy and real-world latency."
+    },
+    {
+      "idx": 12,
+      "audio_s": 4.24,
+      "wall_s": 1.56,
+      "rtf": 0.367,
+      "rms": 1777.2,
+      "wer_pct": 0.0,
+      "hyp": "Switch the bedroom lights to warm white at thirty percent brightness."
+    },
+    {
+      "idx": 13,
+      "audio_s": 5.04,
+      "wall_s": 1.83,
+      "rtf": 0.363,
+      "rms": 1736.1,
+      "wer_pct": 15.38,
+      "hyp": "The quick brown fox jumps over the lazy dog near the quiet river bank."
+    },
+    {
+      "idx": 14,
+      "audio_s": 5.68,
+      "wall_s": 2.06,
+      "rtf": 0.363,
+      "rms": 1985.0,
+      "wer_pct": 0.0,
+      "hyp": "Streaming audio synthesis must stay well below real time to prevent playback underruns."
+    },
+    {
+      "idx": 15,
+      "audio_s": 4.0,
+      "wall_s": 1.47,
+      "rtf": 0.367,
+      "rms": 1546.1,
+      "wer_pct": 16.67,
+      "hyp": "Your package was delivered to the porch at 2:15 this afternoon."
+    },
+    {
+      "idx": 16,
+      "audio_s": 4.56,
+      "wall_s": 1.66,
+      "rtf": 0.364,
+      "rms": 1711.8,
+      "wer_pct": 0.0,
+      "hyp": "Wait a second. Let me double-check the temperature sensor in the garage."
+    },
+    {
+      "idx": 17,
+      "audio_s": 39.84,
+      "wall_s": 13.96,
+      "rtf": 0.35,
+      "rms": 742.8,
+      "wer_pct": 0.0,
+      "hyp": "Native eight-bit quantization preserves quality while cutting memory usage in half."
+    },
+    {
+      "idx": 18,
+      "audio_s": 5.68,
+      "wall_s": 2.05,
+      "rtf": 0.361,
+      "rms": 1512.3,
+      "wer_pct": 0.0,
+      "hyp": "There is a twenty percent chance of light rain later tonight around midnight."
+    },
+    {
+      "idx": 19,
+      "audio_s": 5.2,
+      "wall_s": 1.89,
+      "rtf": 0.363,
+      "rms": 1729.4,
+      "wer_pct": 0.0,
+      "hyp": "All seven cluster services are healthy and responding within normal limits."
+    }
+  ]
+}

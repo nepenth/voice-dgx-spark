@@ -1,0 +1,398 @@
+diff --git a/hyperflare_recipes/recipes/fish_omni/decoder.py b/hyperflare_recipes/recipes/fish_omni/decoder.py
+index d4d361f..9d4efff 100644
+--- a/hyperflare_recipes/recipes/fish_omni/decoder.py
++++ b/hyperflare_recipes/recipes/fish_omni/decoder.py
+@@ -193,7 +193,7 @@ class PreparedDecoder:
+ 
+     def _embed_sharded(self, token_ids: torch.Tensor) -> torch.Tensor:
+         w = self.weights.embed_tokens
+-        v0 = self.weights.embed_row_offset
++        v0 = self.weights.embed_row_offset_tensor
+         local_n = w.shape[0]
+         local_ids = token_ids.long() - v0
+         in_range = (local_ids >= 0) & (local_ids < local_n)
+diff --git a/hyperflare_recipes/recipes/fish_omni/moe.py b/hyperflare_recipes/recipes/fish_omni/moe.py
+index 83d146e..a70e675 100644
+--- a/hyperflare_recipes/recipes/fish_omni/moe.py
++++ b/hyperflare_recipes/recipes/fish_omni/moe.py
+@@ -37,10 +37,12 @@ class PreparedFishMoE:
+             self.router_logits, self.router_scratch.rows(tokens),
+             session=session, name=f"{name}.route_topk", num_valid_tokens=num_valid_tokens,
+         )
++        is_a4 = getattr(getattr(weights.experts, "plan", None), "activation", None)
++        use_a4_prefill = (mode == "prefill") and (getattr(is_a4, "mode", None) == "a4")
+         self.experts = PreparedRoutedExperts(
+             source, weights.experts, self.router_scratch.ids, self.router_scratch.weights,
+             self.routed_out, session=session, name=f"{name}.experts", workspace=workspace,
+-            router_plan=self.routing.plan, a4_prefill=(mode == "prefill"),
++            router_plan=self.routing.plan, a4_prefill=use_a4_prefill,
+         )
+ 
+         s_gate_out = declaration_tensor(examples, f"{name}.s_gate", (tokens, local_shared), torch.bfloat16, device)
+diff --git a/hyperflare_recipes/recipes/fish_omni/weights.py b/hyperflare_recipes/recipes/fish_omni/weights.py
+index 80a458b..dfce6e7 100644
+--- a/hyperflare_recipes/recipes/fish_omni/weights.py
++++ b/hyperflare_recipes/recipes/fish_omni/weights.py
+@@ -2,7 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright (c) 2026 Flare community contributors
+ # SPDX-License-Identifier: Apache-2.0
+ 
+-"""Direct b12x weight loading for FishOmni (NVFP4 W4A4 MoE/QSA + MXFP8 GDN/LM-head + BF16/MXFP8 Audio)."""
++"""Direct b12x weight loading for FishOmni (BF16->MXFP8 W8A8 or prequantized NVFP4 W4A4)."""
+ 
+ from __future__ import annotations
+ 
+@@ -14,7 +14,12 @@ import torch
+ from safetensors.torch import load_file
+ 
+ from ignition.preparation.checkpoint import IndexedCheckpoint, inspect_indexed_checkpoint
+-from hyperflare_recipes.components.weights import DirectWeightLoader
++from ignition.preparation.persistent import persistent_copy, persistent_empty
++from hyperflare_recipes.components.weights import (
++    DirectWeightLoader,
++    prepare_experts_weights,
++    quantize_bf16_linear_as_mxfp8,
++)
+ 
+ from .audio import FishAudioEncoderWeights
+ from .config import FishOmniConfig
+@@ -62,6 +67,7 @@ class FishOmniWeights:
+     config: FishOmniConfig
+     embed_tokens: torch.Tensor  # TP-sharded or full BF16 [local_vocab, hidden]
+     embed_row_offset: int
++    embed_row_offset_tensor: torch.Tensor
+     norm_weight: torch.Tensor
+     lm_head: Any  # MXFP8LinearWeight [local_vocab, hidden]
+     lm_head_row_offset: int
+@@ -84,6 +90,102 @@ def _slice_range(total: int, shard) -> tuple[int, int]:
+     return (shard.rank * step, (shard.rank + 1) * step)
+ 
+ 
++def _load_bf16_linear_as_mxfp8(
++    loader: DirectWeightLoader,
++    prefix: str,
++    *,
++    rows: tuple[int, int] | None = None,
++    columns: tuple[int, int] | None = None,
++):
++    w = loader.load_tensor(f"{prefix}.weight", dtype=torch.bfloat16, temporary=True)
++    if rows is not None:
++        w = w[rows[0] : rows[1]]
++    if columns is not None:
++        w = w[:, columns[0] : columns[1]]
++    q = quantize_bf16_linear_as_mxfp8(w.contiguous())
++    del w
++    return q
++
++
++def _load_bf16_linear_group_as_mxfp8(
++    loader: DirectWeightLoader,
++    prefixes: tuple[str, ...],
++    *,
++    row_ranges: tuple[tuple[int, int], ...],
++):
++    cache: dict[str, torch.Tensor] = {}
++    parts: list[torch.Tensor] = []
++    for pfx, (r0, r1) in zip(prefixes, row_ranges):
++        if pfx not in cache:
++            cache[pfx] = loader.load_tensor(f"{pfx}.weight", dtype=torch.bfloat16, temporary=True)
++        parts.append(cache[pfx][r0:r1])
++    cat = torch.cat(parts, dim=0).contiguous()
++    del parts, cache
++    q = quantize_bf16_linear_as_mxfp8(cat)
++    del cat
++    return q
++
++
++def _load_bf16_fused_experts_as_mxfp8(
++    loader: DirectWeightLoader,
++    prefix: str,
++    *,
++    num_experts: int,
++    hidden_size: int,
++    intermediate_size: int,
++    intermediate_range: tuple[int, int],
++    device: torch.device | str,
++):
++    from b12x.moe import fused_moe as moe
++    from b12x.quantization.mxfp8 import quantize_mxfp8_rows_torch
++
++    first, last = intermediate_range
++    local = last - first
++    plan = moe.plan_weights(
++        source=moe.PackedSource(format="mxfp8_e8m0_k32", w13_layout="w13"),
++        activation=moe.ActivationSpec(mode="a8", nonlinearity="silu", io_dtype=torch.bfloat16),
++        geometry=moe.MoEGeometry(num_experts=num_experts, hidden_size=hidden_size, intermediate_size=local),
++    )
++    w13 = torch.empty((num_experts, 2 * local, hidden_size), dtype=torch.float8_e4m3fn, device=device)
++    w2 = torch.empty((num_experts, hidden_size, local), dtype=torch.float8_e4m3fn, device=device)
++    s13 = torch.empty((num_experts, 2 * local, hidden_size // 32), dtype=torch.uint8, device=device)
++    s2 = torch.empty((num_experts, hidden_size, local // 32), dtype=torch.uint8, device=device)
++
++    gu_all = loader.load_tensor(f"{prefix}.gate_up_proj", dtype=torch.bfloat16, temporary=True)
++    dn_all = loader.load_tensor(f"{prefix}.down_proj", dtype=torch.bfloat16, temporary=True)
++    for e in range(num_experts):
++        # HF Qwen3.5/FishOmni fused gate_up_proj is [gate(I), up(I)]; b12x w13 expects [up, gate]
++        gate_e = gu_all[e, first:last].contiguous()
++        up_e = gu_all[e, intermediate_size + first : intermediate_size + last].contiguous()
++        q_up = quantize_mxfp8_rows_torch(up_e, retain_scale_rows=True)
++        q_gate = quantize_mxfp8_rows_torch(gate_e, retain_scale_rows=True)
++        w13[e, :local].copy_(q_up.values.reshape(local, hidden_size))
++        s13[e, :local].copy_(q_up.scale_rows.view(torch.uint8).reshape(local, hidden_size // 32))
++        w13[e, local:].copy_(q_gate.values.reshape(local, hidden_size))
++        s13[e, local:].copy_(q_gate.scale_rows.view(torch.uint8).reshape(local, hidden_size // 32))
++        dn_e = dn_all[e, :, first:last].contiguous()
++        q_dn = quantize_mxfp8_rows_torch(dn_e, retain_scale_rows=True)
++        w2[e].copy_(q_dn.values.reshape(hidden_size, local))
++        s2[e].copy_(q_dn.scale_rows.view(torch.uint8).reshape(hidden_size, local // 32))
++    del gu_all, dn_all
++    ones = persistent_copy(torch.ones(num_experts, dtype=torch.float32, device=device))
++    prepared = prepare_experts_weights(
++        plan=plan,
++        weights=moe.PackedWeights(
++            w13=w13,
++            w2=w2,
++            w13_block_scales=s13,
++            w2_block_scales=s2,
++            w13_global_scales=ones,
++            w2_global_scales=ones,
++        ),
++        allocate=persistent_empty,
++    )
++    del w13, w2, s13, s2
++    torch.cuda.empty_cache()
++    return prepared
++
++
+ def load_fish_omni_weights(
+     snapshot: Path | str,
+     config: FishOmniConfig,
+@@ -98,17 +200,22 @@ def load_fish_omni_weights(
+     manifest: IndexedCheckpoint = inspect_indexed_checkpoint(snap)
+     rank = 0 if shard is None else int(shard.rank)
+     world = 1 if shard is None else int(shard.world_size)
++    bf16_mxfp8 = f"{TEXT_PREFIX}.layers.0.mlp.experts.gate_up_proj" in manifest.tensors
+ 
+-    # Sharded vocab rows (252,288 / world_size)
+     v0, v1 = _slice_range(config.vocab_size, shard)
+ 
++    audio_enc = None
+     with DirectWeightLoader(manifest, device) as loader:
+-        embed_full_or_shard = loader.load_tensor(f"{TEXT_PREFIX}.embed_tokens.weight", dtype=torch.bfloat16)
+-        embed_tokens = embed_full_or_shard[v0:v1].contiguous() if world > 1 else embed_full_or_shard
++        embed_full_or_shard = loader.load_tensor(f"{TEXT_PREFIX}.embed_tokens.weight", dtype=torch.bfloat16, temporary=(world > 1))
++        embed_tokens = persistent_copy(embed_full_or_shard[v0:v1].contiguous()) if world > 1 else embed_full_or_shard
+         if world > 1:
+             del embed_full_or_shard
+         norm_weight = loader.load_tensor(f"{TEXT_PREFIX}.norm.weight", dtype=torch.bfloat16)
+-        lm_head = loader.load_linear("lm_head", rows=(v0, v1))
++        lm_head = (
++            _load_bf16_linear_as_mxfp8(loader, "lm_head", rows=(v0, v1))
++            if bf16_mxfp8
++            else loader.load_linear("lm_head", rows=(v0, v1))
++        )
+ 
+         selected = list(range(config.num_layers)) if layer_indices is None else list(layer_indices)
+         layers_out = []
+@@ -119,37 +226,50 @@ def load_fish_omni_weights(
+             post_ln = loader.load_tensor(f"{lp}.post_attention_layernorm.weight", dtype=torch.bfloat16)
+ 
+             if kind == "linear_attention":
+-                # TP shard GDN heads evenly across ranks
+                 k_dim = int(config.text["linear_num_key_heads"]) * int(config.text["linear_key_head_dim"])
+                 v_dim = int(config.text["linear_num_value_heads"]) * int(config.text["linear_value_head_dim"])
+-                qkv_total = 2 * k_dim + v_dim
+                 v_heads = int(config.text["linear_num_value_heads"])
+                 k0, k1 = _slice_range(k_dim, shard)
+                 v0_g, v1_g = _slice_range(v_dim, shard)
+                 vh0, vh1 = _slice_range(v_heads, shard)
+-                # qkv layout in checkpoint is [Q(k_dim), K(k_dim), V(v_dim)]
+-                # For TP2, each rank takes Q[k0:k1], K[k0:k1], V[v0_g:v1_g]
+-                qkvz_w = loader.load_linear_group(
+-                    (f"{lp}.linear_attn.in_proj_qkv", f"{lp}.linear_attn.in_proj_qkv",
+-                     f"{lp}.linear_attn.in_proj_qkv", f"{lp}.linear_attn.in_proj_z"),
+-                    row_ranges=((k0, k1), (k_dim + k0, k_dim + k1), (2 * k_dim + v0_g, 2 * k_dim + v1_g), (v0_g, v1_g)),
++                qkvz_pfxs = (
++                    f"{lp}.linear_attn.in_proj_qkv",
++                    f"{lp}.linear_attn.in_proj_qkv",
++                    f"{lp}.linear_attn.in_proj_qkv",
++                    f"{lp}.linear_attn.in_proj_z",
+                 )
+-                ba_w = loader.load_linear_group(
+-                    (f"{lp}.linear_attn.in_proj_b", f"{lp}.linear_attn.in_proj_a"),
+-                    row_ranges=((vh0, vh1), (vh0, vh1)),
+-                )
+-                out_w = loader.load_linear(f"{lp}.linear_attn.out_proj", columns=(v0_g, v1_g))
++                qkvz_ranges = ((k0, k1), (k_dim + k0, k_dim + k1), (2 * k_dim + v0_g, 2 * k_dim + v1_g), (v0_g, v1_g))
++                ba_pfxs = (f"{lp}.linear_attn.in_proj_b", f"{lp}.linear_attn.in_proj_a")
++                ba_ranges = ((vh0, vh1), (vh0, vh1))
++                if bf16_mxfp8:
++                    qkvz_w = _load_bf16_linear_group_as_mxfp8(loader, qkvz_pfxs, row_ranges=qkvz_ranges)
++                    ba_w = _load_bf16_linear_group_as_mxfp8(loader, ba_pfxs, row_ranges=ba_ranges)
++                    out_w = _load_bf16_linear_as_mxfp8(loader, f"{lp}.linear_attn.out_proj", columns=(v0_g, v1_g))
++                else:
++                    qkvz_w = loader.load_linear_group(qkvz_pfxs, row_ranges=qkvz_ranges)
++                    ba_w = loader.load_linear_group(ba_pfxs, row_ranges=ba_ranges)
++                    out_w = loader.load_linear(f"{lp}.linear_attn.out_proj", columns=(v0_g, v1_g))
+ 
+-                conv_full = loader.load_tensor(f"{lp}.linear_attn.conv1d.weight", dtype=torch.bfloat16)
+-                conv_w = torch.cat((conv_full[k0:k1], conv_full[k_dim + k0:k_dim + k1], conv_full[2 * k_dim + v0_g:2 * k_dim + v1_g]), dim=0).contiguous()
+-                a_log = loader.load_tensor(f"{lp}.linear_attn.A_log", dtype=torch.bfloat16)[vh0:vh1].contiguous()
+-                dt_bias = loader.load_tensor(f"{lp}.linear_attn.dt_bias", dtype=torch.bfloat16)[vh0:vh1].contiguous()
++                conv_full = loader.load_tensor(f"{lp}.linear_attn.conv1d.weight", dtype=torch.bfloat16, temporary=True)
++                conv_w = persistent_copy(torch.cat(
++                    (conv_full[k0:k1], conv_full[k_dim + k0 : k_dim + k1], conv_full[2 * k_dim + v0_g : 2 * k_dim + v1_g]),
++                    dim=0,
++                ).contiguous())
++                del conv_full
++                a_log = persistent_copy(loader.load_tensor(f"{lp}.linear_attn.A_log", dtype=torch.bfloat16, temporary=True)[vh0:vh1].clone())
++                dt_bias = persistent_copy(loader.load_tensor(f"{lp}.linear_attn.dt_bias", dtype=torch.bfloat16, temporary=True)[vh0:vh1].clone())
+                 gdn_norm = loader.load_tensor(f"{lp}.linear_attn.norm.weight", dtype=torch.bfloat16)
+ 
+                 attn_w = GDNLayerWeights(
+-                    input_layernorm=in_ln, post_attention_layernorm=post_ln,
+-                    in_proj_qkvz=qkvz_w, in_proj_ba=ba_w, out_proj=out_w,
+-                    conv1d_weight=conv_w, A_log=a_log, dt_bias=dt_bias, norm_weight=gdn_norm,
++                    input_layernorm=in_ln,
++                    post_attention_layernorm=post_ln,
++                    in_proj_qkvz=qkvz_w,
++                    in_proj_ba=ba_w,
++                    out_proj=out_w,
++                    conv1d_weight=conv_w,
++                    A_log=a_log,
++                    dt_bias=dt_bias,
++                    norm_weight=gdn_norm,
+                 )
+             else:
+                 q_total = int(config.text["num_attention_heads"]) * config.head_dim * 2
+@@ -158,61 +278,92 @@ def load_fish_omni_weights(
+                 q0, q1 = _slice_range(q_total, shard)
+                 kv0, kv1 = _slice_range(kv_total, shard)
+                 o0, o1 = _slice_range(o_total, shard)
++                lin = _load_bf16_linear_as_mxfp8 if bf16_mxfp8 else loader.load_linear
+                 attn_w = QSALayerWeights(
+-                    input_layernorm=in_ln, post_attention_layernorm=post_ln,
+-                    q_proj=loader.load_linear(f"{lp}.self_attn.q_proj", rows=(q0, q1)),
+-                    k_proj=loader.load_linear(f"{lp}.self_attn.k_proj", rows=(kv0, kv1)),
+-                    v_proj=loader.load_linear(f"{lp}.self_attn.v_proj", rows=(kv0, kv1)),
+-                    o_proj=loader.load_linear(f"{lp}.self_attn.o_proj", columns=(o0, o1)),
++                    input_layernorm=in_ln,
++                    post_attention_layernorm=post_ln,
++                    q_proj=lin(loader, f"{lp}.self_attn.q_proj", rows=(q0, q1)) if bf16_mxfp8 else lin(f"{lp}.self_attn.q_proj", rows=(q0, q1)),
++                    k_proj=lin(loader, f"{lp}.self_attn.k_proj", rows=(kv0, kv1)) if bf16_mxfp8 else lin(f"{lp}.self_attn.k_proj", rows=(kv0, kv1)),
++                    v_proj=lin(loader, f"{lp}.self_attn.v_proj", rows=(kv0, kv1)) if bf16_mxfp8 else lin(f"{lp}.self_attn.v_proj", rows=(kv0, kv1)),
++                    o_proj=lin(loader, f"{lp}.self_attn.o_proj", columns=(o0, o1)) if bf16_mxfp8 else lin(f"{lp}.self_attn.o_proj", columns=(o0, o1)),
+                     q_norm=loader.load_tensor(f"{lp}.self_attn.q_norm.weight", dtype=torch.bfloat16),
+                     k_norm=loader.load_tensor(f"{lp}.self_attn.k_norm.weight", dtype=torch.bfloat16),
+                 )
+ 
+-            # MoE: 256 NVFP4 routed experts + NVFP4 gated shared expert
+             i0, i1 = _slice_range(config.moe_intermediate_size, shard)
+             s0, s1 = _slice_range(config.shared_expert_intermediate_size, shard)
+             router = loader.load_tensor(f"{lp}.mlp.gate.weight", dtype=torch.bfloat16)
+-            prefixes = [f"{lp}.mlp.experts.{e}" for e in range(config.num_experts)]
+-            w13_g, w2_g, a1_inv, a2_inv = [], [], [], []
+-            for ep in prefixes:
+-                gs_g = loader.load_tensor(f"{ep}.gate_proj.weight_scale_2", dtype=torch.float32).cpu()
+-                gs_u = loader.load_tensor(f"{ep}.up_proj.weight_scale_2", dtype=torch.float32).cpu()
+-                gs_d = loader.load_tensor(f"{ep}.down_proj.weight_scale_2", dtype=torch.float32).cpu()
+-                in_g = loader.load_tensor(f"{ep}.gate_proj.input_scale", dtype=torch.float32).cpu()
+-                in_d = loader.load_tensor(f"{ep}.down_proj.input_scale", dtype=torch.float32).cpu()
+-                w13_g.append(torch.maximum(gs_g, gs_u))
+-                w2_g.append(gs_d)
+-                a1_inv.append(1.0 / in_g.clamp_min(1e-12))
+-                a2_inv.append(1.0 / in_d.clamp_min(1e-12))
+-            scale_vecs = (torch.stack(w13_g), torch.stack(w2_g), torch.stack(a1_inv), torch.stack(a2_inv))
+-            experts = loader.load_fp4_experts(
+-                prefixes, hidden_size=config.hidden, intermediate_size=config.moe_intermediate_size,
+-                format="nvfp4", activation_mode="a4",
+-                intermediate_range=(i0, i1), scale_vectors=scale_vecs,
+-            )
++            if bf16_mxfp8:
++                experts = _load_bf16_fused_experts_as_mxfp8(
++                    loader,
++                    f"{lp}.mlp.experts",
++                    num_experts=config.num_experts,
++                    hidden_size=config.hidden,
++                    intermediate_size=config.moe_intermediate_size,
++                    intermediate_range=(i0, i1),
++                    device=device,
++                )
++                shared_gate = _load_bf16_linear_as_mxfp8(loader, f"{lp}.mlp.shared_expert.gate_proj", rows=(s0, s1))
++                shared_up = _load_bf16_linear_as_mxfp8(loader, f"{lp}.mlp.shared_expert.up_proj", rows=(s0, s1))
++                shared_down = _load_bf16_linear_as_mxfp8(loader, f"{lp}.mlp.shared_expert.down_proj", columns=(s0, s1))
++            else:
++                prefixes = [f"{lp}.mlp.experts.{e}" for e in range(config.num_experts)]
++                w13_g, w2_g, a1_inv, a2_inv = [], [], [], []
++                for ep in prefixes:
++                    gs_g = loader.load_tensor(f"{ep}.gate_proj.weight_scale_2", dtype=torch.float32).cpu()
++                    gs_u = loader.load_tensor(f"{ep}.up_proj.weight_scale_2", dtype=torch.float32).cpu()
++                    gs_d = loader.load_tensor(f"{ep}.down_proj.weight_scale_2", dtype=torch.float32).cpu()
++                    in_g = loader.load_tensor(f"{ep}.gate_proj.input_scale", dtype=torch.float32).cpu()
++                    in_d = loader.load_tensor(f"{ep}.down_proj.input_scale", dtype=torch.float32).cpu()
++                    w13_g.append(torch.maximum(gs_g, gs_u))
++                    w2_g.append(gs_d)
++                    a1_inv.append(1.0 / in_g.clamp_min(1e-12))
++                    a2_inv.append(1.0 / in_d.clamp_min(1e-12))
++                scale_vecs = (torch.stack(w13_g), torch.stack(w2_g), torch.stack(a1_inv), torch.stack(a2_inv))
++                experts = loader.load_fp4_experts(
++                    prefixes,
++                    hidden_size=config.hidden,
++                    intermediate_size=config.moe_intermediate_size,
++                    format="nvfp4",
++                    activation_mode="a4",
++                    intermediate_range=(i0, i1),
++                    scale_vectors=scale_vecs,
++                )
++                shared_gate = loader.load_linear(f"{lp}.mlp.shared_expert.gate_proj", rows=(s0, s1))
++                shared_up = loader.load_linear(f"{lp}.mlp.shared_expert.up_proj", rows=(s0, s1))
++                shared_down = loader.load_linear(f"{lp}.mlp.shared_expert.down_proj", columns=(s0, s1))
++
+             moe_w = MoELayerWeights(
+                 router=router,
+                 experts=experts,
+-                shared_gate=loader.load_linear(f"{lp}.mlp.shared_expert.gate_proj", rows=(s0, s1)),
+-                shared_up=loader.load_linear(f"{lp}.mlp.shared_expert.up_proj", rows=(s0, s1)),
+-                shared_down=loader.load_linear(f"{lp}.mlp.shared_expert.down_proj", columns=(s0, s1)),
++                shared_gate=shared_gate,
++                shared_up=shared_up,
++                shared_down=shared_down,
+                 shared_expert_gate=loader.load_tensor(f"{lp}.mlp.shared_expert_gate.weight", dtype=torch.bfloat16),
+             )
+             layers_out.append((kind, attn_w, moe_w))
+ 
+-    # Rank-0-only audio encoder (BF16 sidecar preferred for 2x faster encoding & cos=1.0; MXFP8 fallback)
+-    audio_enc = None
+-    if rank == 0:
+-        bf16_sidecar = snap / "audio_encoder_bf16_sidecar.safetensors"
+-        mxfp8_file = snap / "model-audio-encoder.safetensors"
+-        src_file = bf16_sidecar if (audio_encoder_bf16 and bf16_sidecar.exists()) else mxfp8_file
+-        sd = load_file(str(src_file), device=str(device))
+-        audio_enc = FishAudioEncoderWeights.from_state_dict(sd, config.audio, prefix="audio_encoder.")
++        # Rank-0-only audio encoder (inline sharded BF16 when present, else BF16 sidecar or MXFP8 file)
++        if rank == 0:
++            bf16_sidecar = snap / "audio_encoder_bf16_sidecar.safetensors"
++            mxfp8_file = snap / "model-audio-encoder.safetensors"
++            if audio_encoder_bf16 and bf16_sidecar.exists():
++                sd = load_file(str(bf16_sidecar), device=str(device))
++            elif mxfp8_file.exists():
++                sd = load_file(str(mxfp8_file), device=str(device))
++            else:
++                sd = {
++                    k: loader.load_tensor(k, dtype=torch.bfloat16)
++                    for k in manifest.tensors
++                    if k.startswith("audio_encoder.")
++                }
++            audio_enc = FishAudioEncoderWeights.from_state_dict(sd, config.audio, prefix="audio_encoder.")
+ 
+     return FishOmniWeights(
+         config=config,
+         embed_tokens=embed_tokens,
+         embed_row_offset=v0,
++        embed_row_offset_tensor=persistent_copy(torch.tensor(v0, dtype=torch.int64, device=device)),
+         norm_weight=norm_weight,
+         lm_head=lm_head,
+         lm_head_row_offset=v0,
+-- 
+2.43.0
+

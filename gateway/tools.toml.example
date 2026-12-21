@@ -1,0 +1,27 @@
+# Optional tool configuration. The gateway falls back to environment variables
+# when this file is absent. All integrations are disabled in this example.
+[deep_model]
+enabled = false
+url = "http://127.0.0.1:8000/v1"
+model = "primary-llm"
+api_key = ""
+enable_thinking = false
+max_tokens = 1536
+temperature = 0.0
+timeout_s = 90
+
+[web_search]
+enabled = false
+provider = "brave"
+api_key = ""
+default_count = 5
+timeout_s = 12
+
+[[mcp_servers]]
+name = "home_assistant"
+enabled = false
+url = "http://127.0.0.1:8765/mcp"
+bearer_token = ""
+prefix = "ha_"
+transport = "streamable_http"
+timeout_s = 20

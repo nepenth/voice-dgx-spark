@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 490" width="1120" height="490">
+  <defs>
+    <linearGradient id="bgb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1120" height="490" rx="16" fill="url(#bgb)"/>
+  <rect x="1" y="1" width="1118" height="488" rx="15" fill="none" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="32" y="42" fill="#f8fafc" font-family="DejaVu Sans, sans-serif" font-size="21" font-weight="700">Voice Stack Evaluation Suite — Verified 4/4 PASS (2× GB10 SM121)</text>
+  <text x="32" y="65" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="13">Fish Thinker MXFP8 TP2 + Qwen3-TTS Q8_0 + Fish ATD (fla-core · X925) · Total Wall 289.2s · SM121 / RoCE TP2 Unqualified</text>
+
+  <!-- Top KPI Strip (4 cards) -->
+  <!-- KPI 1 -->
+  <rect x="28" y="86" width="254" height="92" rx="12" fill="#111c33" stroke="#10b981" stroke-width="1.4"/>
+  <rect x="28" y="86" width="254" height="5" rx="2.5" fill="#10b981"/>
+  <text x="46" y="112" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="600">ATD E2E TURN TTFA</text>
+  <text x="46" y="145" fill="#34d399" font-family="DejaVu Sans, sans-serif" font-size="26" font-weight="700">349.6 ms</text>
+  <text x="46" y="166" fill="#cbd5e1" font-family="DejaVu Sans, sans-serif" font-size="11">7.0× faster (was 2,453 ms)</text>
+
+  <!-- KPI 2 -->
+  <rect x="298" y="86" width="254" height="92" rx="12" fill="#111c33" stroke="#0ea5e9" stroke-width="1.4"/>
+  <rect x="298" y="86" width="254" height="5" rx="2.5" fill="#0ea5e9"/>
+  <text x="316" y="112" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="600">FISH ATD STEP P95</text>
+  <text x="316" y="145" fill="#38bdf8" font-family="DejaVu Sans, sans-serif" font-size="26" font-weight="700">65.5 ms</text>
+  <text x="316" y="166" fill="#cbd5e1" font-family="DejaVu Sans, sans-serif" font-size="11">4.94× RT · 26/26 exact parity</text>
+
+  <!-- KPI 3 -->
+  <rect x="568" y="86" width="254" height="92" rx="12" fill="#111c33" stroke="#8b5cf6" stroke-width="1.4"/>
+  <rect x="568" y="86" width="254" height="5" rx="2.5" fill="#8b5cf6"/>
+  <text x="586" y="112" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="600">QWEN3-TTS STREAMING RTF</text>
+  <text x="586" y="145" fill="#c4b5fd" font-family="DejaVu Sans, sans-serif" font-size="26" font-weight="700">0.362 RTF</text>
+  <text x="586" y="166" fill="#cbd5e1" font-family="DejaVu Sans, sans-serif" font-size="11">5.1% WER · 0.0% clip · C2 0.38</text>
+
+  <!-- KPI 4 -->
+  <rect x="838" y="86" width="254" height="92" rx="12" fill="#111c33" stroke="#f59e0b" stroke-width="1.4"/>
+  <rect x="838" y="86" width="254" height="5" rx="2.5" fill="#f59e0b"/>
+  <text x="856" y="112" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="600">VOICEBENCH + BBA (400)</text>
+  <text x="856" y="145" fill="#fbbf24" font-family="DejaVu Sans, sans-serif" font-size="26" font-weight="700">62.25%</text>
+  <text x="856" y="166" fill="#cbd5e1" font-family="DejaVu Sans, sans-serif" font-size="11">OpenBookQA 92% · 0 errors</text>
+
+  <!-- Left Panel: Before vs After Optimization Impact -->
+  <rect x="28" y="196" width="524" height="270" rx="12" fill="#111c33" stroke="#1e293b" stroke-width="1.4"/>
+  <text x="48" y="224" fill="#f8fafc" font-family="DejaVu Sans, sans-serif" font-size="14.5" font-weight="700">Baseline (Loaded) vs Verified Post-Fix</text>
+  <text x="48" y="242" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="11">Lower is better for latency / RTF; bars scaled relative to baseline</text>
+
+  <!-- Row 1: ATD p95 -->
+  <text x="48" y="272" fill="#e2e8f0" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="600">ATD Step p95 (gate &lt;160 ms)</text>
+  <rect x="48" y="280" width="380" height="12" rx="4" fill="#334155"/>
+  <text x="436" y="290" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="11">270.4 ms</text>
+  <rect x="48" y="296" width="92" height="12" rx="4" fill="#38bdf8"/>
+  <text x="148" y="306" fill="#38bdf8" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="700">65.5 ms (4.1× faster)</text>
+
+  <!-- Row 2: ATD E2E TTFA -->
+  <text x="48" y="330" fill="#e2e8f0" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="600">ATD E2E Turn TTFA (gate &lt;1,500 ms)</text>
+  <rect x="48" y="338" width="380" height="12" rx="4" fill="#334155"/>
+  <text x="436" y="348" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="11">2,453 ms</text>
+  <rect x="48" y="354" width="54" height="12" rx="4" fill="#10b981"/>
+  <text x="110" y="364" fill="#34d399" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="700">349.6 ms (7.0× faster)</text>
+
+  <!-- Row 3: TTS Mean RTF -->
+  <text x="48" y="388" fill="#e2e8f0" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="600">TTS Mean RTF (gate &lt;0.50)</text>
+  <rect x="48" y="396" width="380" height="12" rx="4" fill="#334155"/>
+  <text x="436" y="406" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="11">0.802</text>
+  <rect x="48" y="412" width="172" height="12" rx="4" fill="#8b5cf6"/>
+  <text x="228" y="422" fill="#c4b5fd" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="700">0.362 (2.2× faster)</text>
+
+  <!-- Row 4: Summary Pacing RMS note -->
+  <rect x="48" y="434" width="484" height="22" rx="5" fill="#0f172a" stroke="#10b981" stroke-width="0.8"/>
+  <text x="60" y="449" fill="#34d399" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="600">Summary Pacing min_2s_rms: 10.7 (EOS loop) → 1,021.7 (PASS, silence cutoff)</text>
+
+  <!-- Right Panel: VoiceBench & Big Bench Audio Splits -->
+  <rect x="568" y="196" width="524" height="270" rx="12" fill="#111c33" stroke="#1e293b" stroke-width="1.4"/>
+  <text x="588" y="224" fill="#f8fafc" font-family="DejaVu Sans, sans-serif" font-size="14.5" font-weight="700">Fish Thinker MXFP8 TP2 — Native Audio-In Splits</text>
+  <text x="588" y="242" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="11">400 spoken WAV items streamed directly into inline BF16 audio encoder (0 errors)</text>
+
+  <!-- Split 1: OpenBookQA -->
+  <text x="588" y="276" fill="#e2e8f0" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="600">VoiceBench OpenBookQA (n=100 · p50 476 ms)</text>
+  <rect x="588" y="284" width="400" height="16" rx="5" fill="#1e293b"/>
+  <rect x="588" y="284" width="368" height="16" rx="5" fill="#10b981"/>
+  <text x="998" y="297" fill="#34d399" font-family="DejaVu Sans, sans-serif" font-size="12.5" font-weight="700">92.0%</text>
+
+  <!-- Split 2: MMSU Engineering -->
+  <text x="588" y="324" fill="#e2e8f0" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="600">VoiceBench MMSU Engineering (n=100 · p50 510 ms)</text>
+  <rect x="588" y="332" width="400" height="16" rx="5" fill="#1e293b"/>
+  <rect x="588" y="332" width="284" height="16" rx="5" fill="#0ea5e9"/>
+  <text x="998" y="345" fill="#38bdf8" font-family="DejaVu Sans, sans-serif" font-size="12.5" font-weight="700">71.0%</text>
+
+  <!-- Split 3: SD-QA USA -->
+  <text x="588" y="372" fill="#e2e8f0" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="600">VoiceBench SD-QA USA (n=100 · p50 525 ms)</text>
+  <rect x="588" y="380" width="400" height="16" rx="5" fill="#1e293b"/>
+  <rect x="588" y="380" width="184" height="16" rx="5" fill="#8b5cf6"/>
+  <text x="998" y="393" fill="#c4b5fd" font-family="DejaVu Sans, sans-serif" font-size="12.5" font-weight="700">46.0%</text>
+
+  <!-- Split 4: Big Bench Audio -->
+  <text x="588" y="420" fill="#e2e8f0" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="600">Big Bench Audio Reasoning (n=100 · p50 771 ms)</text>
+  <rect x="588" y="428" width="400" height="16" rx="5" fill="#1e293b"/>
+  <rect x="588" y="428" width="160" height="16" rx="5" fill="#f59e0b"/>
+  <text x="998" y="441" fill="#fbbf24" font-family="DejaVu Sans, sans-serif" font-size="12.5" font-weight="700">40.0%</text>
+</svg>

@@ -1,0 +1,24 @@
+[Unit]
+Description=Hyperflare Voice Realtime WebSocket Gateway
+After=network-online.target flare-voice-tts.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=flare
+Group=flare
+WorkingDirectory=/opt/flare-voice
+EnvironmentFile=/etc/flare-voice/gateway.env
+Environment=FLARE_VOICE_PREBUFFER_MS=90
+OOMScoreAdjust=500
+LimitNOFILE=65536
+ExecStartPre=/usr/local/bin/wait-for-flare-ready.sh http://127.0.0.1:8021/v1/models 300
+ExecStart=/usr/bin/taskset -c 4,14 /opt/flare-voice/.venv/bin/uvicorn flare_voice.gateway.server:app --host 0.0.0.0 --port 8765 --ws websockets-sansio --ws-ping-interval 25 --ws-ping-timeout 30
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
