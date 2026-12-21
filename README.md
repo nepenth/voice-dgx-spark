@@ -62,6 +62,14 @@ Both full JSON result sets are committed for full reproducibility:
 3. **Co-Hosted LPDDR5X Contention During the Initial Run:**
    - During the initial `dd18248` baseline, the co-hosted primary LLM was active on Node 2, slowing TTS (`0.36 → 0.80 RTF`, still `< 1.0` real-time) and Thinker turns. Rerunning on an idle cluster confirmed `0.362` RTF and `349.6 ms` end-to-end TTFA.
 
+### Co-Hosting Latency & Contention Profile
+
+| Scenario | Measured Impact | Notes |
+| :--- | :--- | :--- |
+| **1. Voice Stack Idle (Resident in UMA)** | **`~0 ms`** added to primary LLM (`:8000`) | Primary LLM runs on `3.9 GHz` X925 P-cores (`5-9,15-19`, `Nice=0`), Voice Thinker on `2.8 GHz` A725 E-cores (`0-4,10-14`) with a dedicated RoCE port (`29641`), `0 B` swap, `~41 / ~27 GiB` `MemAvailable`. Tradeoff is RAM capacity only (`4.19M` vs `8.39M` primary KV). |
+| **2. Simultaneous Active Inference (`:8000` + `:8020`)** | **`+91–379 ms` p50 (`1.2–1.8×`)** on Thinker VoiceBench turns; TTS `0.36 → 0.80 RTF` | Both TP2 models share GB10's `273 GB/s` LPDDR5X bus per node (`OpenBookQA` `476 → 855 ms`, `MMSU` `510 → 749 ms`, `SD-QA` `525 → 617 ms`, `parallel_tools` `939 → 2,149 ms`). Bus sharing is symmetric during the brief `~0.5–1.5 s` voice decode bursts, returning to full speed immediately between turns. |
+| **3. Voice Escalation (`ask_deep_model` → `:8000`)** | **`~0.7–1.4 s`** Thinker wrapper latency | Two short Thinker hops on top of `:8000` generation (emitting the tool call + speaking the first summary clause), masked UX-wise by an immediate spoken cue while the primary LLM runs. |
+
 ---
 
 ## Upstream Contributions & PR Ledger
