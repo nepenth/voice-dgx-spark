@@ -19,7 +19,16 @@ All services run under a dedicated `nologin` system user (`flare:flare`) using s
 
 ## 2. Node Placement & Startup Ordering
 
-Start the co-hosted primary LLM (`:8000`) **first** so it claims its KV pool before voice services initialize:
+Start the co-hosted primary LLM (`:8000`) **first** so it claims its KV pool before voice services initialize. When managing primary-LLM cutovers with [`nepenth/llm-switch`](https://github.com/nepenth/llm-switch), configure these keys in `/etc/llm-switch/llm-switch.env`:
+
+```bash
+LLM_SWITCH_COHOSTED_HEAD_SERVICES="flare-voice-thinker-r0.service"
+LLM_SWITCH_COHOSTED_WORKER_SERVICES="flare-voice-thinker-r1.service flare-voice-tts.service flare-voice-atd.service flare-voice-gateway.service"
+```
+
+`llm-switch switch` pauses these units before starting the primary LLM and resumes them once `:8000` is ready. Full-UMA primary profiles (e.g. Mistral 5 Flash) set `COHOSTED_SERVICES=0` so the voice stack remains cleanly stopped.
+
+Manual startup order:
 
 1. **Primary LLM** (`:8000`, Node 1 + Node 2) — pinned to Cortex-X925 P-cores (`5-9,15-19`, `Nice=0`).
 2. **`flare-voice-thinker-r0`** (Node 1 `:8020`) + **`flare-voice-thinker-r1`** (Node 2) — MXFP8 W8A8 TP2 over RoCEv2 port `29641`, pinned to Cortex-A725 cores (`0-4,10-14`), `--memory-limit -4G --kv-cache-limit 65536`.

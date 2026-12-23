@@ -11,7 +11,7 @@
 ## Highlights
 
 - **All 4 Standardized Voice Suites PASS (`289.2 s` total):** `voice_gate` (**6/6 PASS**, **`349.6 ms`** end-to-end ATD turn TTFA), `atd_eval` (**`64.8 ms` p50 / `65.5 ms` p95**, **`26/26`** exact token parity, **`4.94×`** real-time headroom), `tts_eval` (**`0.362` mean RTF**, **`5.1%`** roundtrip WER, `0.0%` clipping), and `voicebench_eval` (**`62.25%`** macro accuracy across 400 spoken items, `92.0%` OpenBookQA, `0` errors).
-- **Co-Hosted by Design:** Runs 24/7 alongside a primary TP2 LLM (`:8000`) across 256 GiB UMA with **zero swap (`0 B`)** and **`~41 GiB` / `~27 GiB` `MemAvailable`** headroom on Node 1 / Node 2.
+- **Co-Hosted by Design:** Runs 24/7 alongside a primary TP2 LLM (`:8000`) across 256 GiB UMA with **zero swap (`0 B`)** and **`~41 GiB` / `~27 GiB` `MemAvailable`** headroom on Node 1 / Node 2, automatically coordinated via [`nepenth/llm-switch`](https://github.com/nepenth/llm-switch) (`LLM_SWITCH_COHOSTED_HEAD_SERVICES` / `LLM_SWITCH_COHOSTED_WORKER_SERVICES`).
 - **Native Hyperflare End-to-End:** Fish Thinker MXFP8 W8A8 TP2 with inline BF16 audio encoder (`:8020`) + native Hyperflare `#1140` streaming Qwen3-TTS-12Hz-1.7B (`:8021`) + `fla-core` SM121 Triton-accelerated Fish ATD 320 ms semantic turn detector (`:8022`) + OpenAI-compatible `/v1/realtime` WebSocket gateway with parallel MCP tools (`:8765`).
 
 ---
