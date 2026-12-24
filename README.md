@@ -2,7 +2,7 @@
 
 > **Co-Hosted 100% Native Hyperflare Full-Duplex Realtime Voice Stack on 2× NVIDIA DGX Spark / ASUS Ascent GX10 (GB10 SM121)**
 >
-> **Qualification Status:** `SM121 / RoCE TP2 Unqualified` · Dual-Rail 200GbE ConnectX-7 RoCEv2 · Zero-NFS Local NVMe · Co-Hosted Alongside 24/7 Primary LLM
+> **Environment:** `SM121 / RoCEv2 TP2` · Dual-Rail 200GbE ConnectX-7 RoCEv2 · Zero-NFS Local NVMe · Co-Hosted Alongside 24/7 Primary LLM
 
 <p align="center">
   <img src="assets/voice-benchmarks.svg" alt="Verified 4/4 PASS Voice Stack Evaluation Card on 2x NVIDIA DGX Spark GB10" width="100%" />

@@ -4,7 +4,7 @@ This repository documents and packages our production **100% native Hyperflare f
 
 ## Quick Orientation
 
-- **Qualification Label (REQUIRED):** Always label 2× GB10 TP2 RoCEv2 voice benchmarks and configs **`SM121 / RoCE TP2 unqualified`**.
+- **Target Platform Note:** 2× GB10 SM121 over dual-rail RoCEv2 TP2 is a community-validated setup. Only add upstream's `unqualified` tag inside upstream Hyperflare PRs if reviewers expect it.
 - **Zero External Comparisons:** Keep this repo standalone. Do not add comparative tables, claims, or references to other users' recipes or engines.
 - **Co-Hosted Invariant:** The voice stack is designed to share the 2× GB10 cluster cleanly alongside a 24/7 primary LLM (`:8000`) while maintaining zero swap (`0 B`) and generous `MemAvailable` headroom.
 

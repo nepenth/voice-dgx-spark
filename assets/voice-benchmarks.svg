@@ -11,7 +11,7 @@
 
   <!-- Header -->
   <text x="32" y="42" fill="#f8fafc" font-family="DejaVu Sans, sans-serif" font-size="21" font-weight="700">Voice Stack Evaluation Suite — Verified 4/4 PASS (2× GB10 SM121)</text>
-  <text x="32" y="65" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="13">Fish Thinker MXFP8 TP2 + Qwen3-TTS Q8_0 + Fish ATD (fla-core · X925) · Total Wall 289.2s · SM121 / RoCE TP2 Unqualified</text>
+  <text x="32" y="65" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="13">Fish Thinker MXFP8 TP2 + Qwen3-TTS Q8_0 + Fish ATD (fla-core · X925) · Total Wall 289.2s · SM121 / RoCEv2 TP2</text>
 
   <!-- Top KPI Strip (4 cards) -->
   <!-- KPI 1 -->

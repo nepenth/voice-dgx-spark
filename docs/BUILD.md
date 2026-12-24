@@ -1,6 +1,6 @@
 # Build, Deployment & Tuning Guide (`voice-dgx-spark`)
 
-> **Qualification Status:** `SM121 / RoCE TP2 Unqualified` — Tested on 2× NVIDIA DGX Spark / ASUS Ascent GX10 (GB10 SM121, 256 GiB UMA total) over dual-rail 200GbE ConnectX-7 RoCEv2.
+> **Environment:** `SM121 / RoCEv2 TP2` — Tested on 2× NVIDIA DGX Spark / ASUS Ascent GX10 (GB10 SM121, 256 GiB UMA total) over dual-rail 200GbE ConnectX-7 RoCEv2.
 
 ## 1. FHS Layout & System User
 

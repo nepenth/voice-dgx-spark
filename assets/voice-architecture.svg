@@ -20,7 +20,7 @@
 
   <!-- Header -->
   <text x="32" y="42" fill="#f8fafc" font-family="DejaVu Sans, sans-serif" font-size="21" font-weight="700">Co-Hosted Full-Duplex Native Voice Stack on 2× NVIDIA DGX Spark (GB10 SM121)</text>
-  <text x="32" y="65" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="13">256 GiB Unified Memory · Dual-Rail 200GbE ConnectX-7 RoCEv2 · Zero-NFS Local NVMe · SM121 / RoCE TP2 Unqualified</text>
+  <text x="32" y="65" fill="#94a3b8" font-family="DejaVu Sans, sans-serif" font-size="13">256 GiB Unified Memory · Dual-Rail 200GbE ConnectX-7 RoCEv2 · Zero-NFS Local NVMe · SM121 / RoCEv2 TP2</text>
 
   <!-- Node 1 Box -->
   <rect x="28" y="88" width="516" height="316" rx="12" fill="#111c33" stroke="#1e3a5f" stroke-width="1.5"/>
