@@ -17,7 +17,7 @@ LimitNOFILE=1048576
 LimitMEMLOCK=infinity
 # Replace __RENDEZVOUS__ with the cluster rendezvous address.
 # Publisher/trust files are local, root-owned configuration; do not commit them.
-ExecStart=/usr/bin/taskset -c 0-4,10-14 /opt/flare/bin/flare-voice-thinker run fishaudio--realtime1-mini-thinker@gb10-tp2-202612191725 --rank 0 --rendezvous __RENDEZVOUS__:29641 --gpus 0 --host 0.0.0.0 --port 8020 --no-advertise --served-model-name fish-realtime1-mini-thinker --core-cache /var/cache/flare-voice/cores --publisher-keys /etc/flare-voice/publisher.json --trust-store /etc/flare-voice/trust.toml --memory-limit -4G --kv-cache-limit 65536
+ExecStart=/usr/bin/taskset -c 0-4,10-14 /opt/flare/bin/flare-voice-thinker run fishaudio--realtime1-mini-thinker@gb10-tp2-202612191725 --rank 0 --rendezvous __RENDEZVOUS__:29641 --gpus 0 --host 0.0.0.0 --port 8020 --no-advertise --served-model-name fish-realtime1-mini-thinker --core-cache /var/cache/flare-voice/cores --publisher-keys /etc/flare-voice/publisher.json --trust-store /etc/flare-voice/trust.toml --memory-limit -4G --kv-cache-limit 262144
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=30

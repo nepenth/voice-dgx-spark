@@ -32,34 +32,71 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
 )
 logger = logging.getLogger("flare_voice.gateway")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 INPUT_SAMPLE_RATE_HZ = 16000
-TTS_SAMPLE_RATE_HZ = 24000
-DEFAULT_OUTPUT_SAMPLE_RATE_HZ = int(os.environ.get("FLARE_VOICE_OUTPUT_RATE", "48000"))
+TTS_SAMPLE_RATE_HZ = int(os.environ.get("FLARE_TTS_SAMPLE_RATE", "44100"))
+DEFAULT_OUTPUT_SAMPLE_RATE_HZ = int(os.environ.get("FLARE_VOICE_OUTPUT_RATE", str(TTS_SAMPLE_RATE_HZ)))
+TTS_CONCURRENCY = max(1, int(os.environ.get("FLARE_TTS_CONCURRENCY", "1")))
+TTS_LANGUAGE = os.environ.get("FLARE_TTS_LANGUAGE", "auto").strip() or "auto"
+
+_LANGUAGE_MAP = {
+    "english": "en",
+    "spanish": "es",
+    "french": "fr",
+    "german": "de",
+    "italian": "it",
+    "portuguese": "pt",
+    "japanese": "ja",
+    "korean": "ko",
+    "chinese": "zh",
+    "russian": "ru",
+    "dutch": "nl",
+    "polish": "pl",
+    "auto": "auto",
+}
+
+
+def _normalize_tts_language(value: Any) -> str:
+    if not isinstance(value, str):
+        return TTS_LANGUAGE
+    norm = value.strip().lower()
+    if not norm:
+        return TTS_LANGUAGE
+    return _LANGUAGE_MAP.get(norm, norm)
 PCM16_BYTES_PER_SAMPLE = 2
 MAX_AUDIO_BASE64_CHARS = 350_000
 MAX_AUDIO_DECODED_BYTES = 192 * 1024
 MAX_TURN_AUDIO_BYTES = INPUT_SAMPLE_RATE_HZ * PCM16_BYTES_PER_SAMPLE * 30  # 30s cap
 MAX_HISTORY_MESSAGES = 20
-MAX_AUDIO_TURNS_IN_HISTORY = 10
+MAX_AUDIO_TURNS_IN_HISTORY = max(1, int(os.environ.get("FLARE_MAX_AUDIO_TURNS", "3")))
 MAX_TOOL_HOPS = 4
+TTS_SILENCE_CUTOFF_FRAMES = max(0, int(os.environ.get("FLARE_TTS_SILENCE_CUTOFF_FRAMES", "30")))
+TTS_INSTRUCTIONS = os.environ.get("FLARE_TTS_INSTRUCTIONS", "").strip()
 
 THINKER_URL = os.environ.get("FLARE_THINKER_URL", "http://127.0.0.1:8020").rstrip("/")
 THINKER_MODEL = os.environ.get("FLARE_THINKER_MODEL", "fish-realtime1-mini-thinker")
 TTS_URL = os.environ.get("FLARE_TTS_URL", "http://127.0.0.1:8021").rstrip("/")
 ATD_URL = os.environ.get("FLARE_VOICE_ATD_URL", "http://127.0.0.1:8022").rstrip("/")
-TTS_MODEL = os.environ.get("FLARE_TTS_MODEL", "qwen3-tts-12hz-1.7b-base")
-DEFAULT_VOICE = os.environ.get("FLARE_VOICE_DEFAULT", "atlas_male")
+TTS_MODEL = os.environ.get("FLARE_TTS_MODEL", "zonos3-small")
+DEFAULT_VOICE = os.environ.get("FLARE_VOICE_DEFAULT", "aria_warm")
 VOICES_DIR = Path(os.environ.get("FLARE_VOICES_DIR", "/var/lib/flare-voice/voices"))
 TOOLS_CONFIG_PATH = os.environ.get("FLARE_VOICE_TOOLS_CONFIG", "/etc/flare-voice/tools.toml")
 AUTH_TOKEN = os.environ.get("FLARE_VOICE_AUTH_TOKEN") or os.environ.get("AMPHION_AUTH_TOKEN", "")
 MAX_SESSIONS = int(os.environ.get("FLARE_VOICE_MAX_SESSIONS", "4"))
 
 DEFAULT_SYSTEM_INSTRUCTIONS = (
-    "You are a helpful, concise, natural live voice assistant. "
-    "Keep spoken replies crisp, conversational, and direct (typically 1 to 3 short sentences) "
+    "You are a warm, friendly, relaxed, natural live voice assistant. "
+    "Speak with a helpful, upbeat, approachable tone—never clipped or annoyed. "
+    "Keep spoken replies conversational and clear (typically 1 to 3 short sentences) "
     "unless the user asks for more detail. Avoid markdown formatting, bullet lists, or code fences "
-    "in spoken responses."
+    "in spoken responses. "
+    "Whenever the user asks for live information (weather, news, scores, prices, current facts) "
+    "or a smart-home action, invoke the tool immediately in the same turn. "
+    "Never say 'let me look that up', 'I am checking', or 'still working on it' in plain text "
+    "without actually emitting the tool call—nothing is searched unless you call a tool, "
+    "and the system automatically speaks a short cue when you call one. After receiving tool results, immediately answer the user in plain conversational speech using those results—do not call the same search again or emit <tool_call> tags."
 )
 
 
@@ -164,8 +201,22 @@ def _parse_inline_tool_calls(raw: str) -> list[dict[str, str]]:
     return results
 
 
-def _prune_old_audio_history(history: list[dict[str, Any]], max_audio_turns: int = MAX_AUDIO_TURNS_IN_HISTORY) -> None:
-    """Keep full raw audio only for the most recent user audio turns to stay comfortably within context."""
+def _count_audio_clips(messages: list[dict[str, Any]]) -> int:
+    return sum(
+        1
+        for m in messages
+        if m.get("role") == "user"
+        and isinstance(m.get("content"), list)
+        and any(isinstance(c, Mapping) and c.get("type") == "input_audio" for c in m["content"])
+    )
+
+
+def _compact_old_audio_history(
+    history: list[dict[str, Any]],
+    audio_transcripts: dict[int, str],
+    max_audio_turns: int = MAX_AUDIO_TURNS_IN_HISTORY,
+) -> None:
+    """Replace excess older input_audio clips with text transcripts instead of dropping turns."""
     audio_indices = [
         i
         for i, m in enumerate(history)
@@ -175,8 +226,20 @@ def _prune_old_audio_history(history: list[dict[str, Any]], max_audio_turns: int
     ]
     if len(audio_indices) <= max_audio_turns:
         return
-    drop_before = audio_indices[-max_audio_turns]
-    del history[:drop_before]
+    for i in audio_indices[:-max_audio_turns]:
+        msg = history[i]
+        tx = audio_transcripts.pop(id(msg), "").strip()
+        msg["content"] = tx if tx else "[earlier spoken message]"
+
+
+def _safe_history_slice(history: list[dict[str, Any]], limit: int = MAX_HISTORY_MESSAGES) -> list[dict[str, Any]]:
+    """Slice recent history without starting on an orphaned tool result message."""
+    if len(history) <= limit:
+        return list(history)
+    start = len(history) - limit
+    while start < len(history) and history[start].get("role") == "tool":
+        start += 1
+    return history[start:]
 
 
 def _drop_oldest_turn(history: list[dict[str, Any]]) -> bool:
@@ -202,33 +265,62 @@ def _clean_for_tts(text: str) -> str:
     t = re.sub(r"<tool_call>.*", " ", text, flags=re.DOTALL)
     t = re.sub(r"</?(?:tool_call|function|parameter)[^>]*>", " ", t)
     t = re.sub(r"```.*?```", " ", t, flags=re.DOTALL)
+    t = t.replace("\u2014", ", ").replace("\u2013", ", ")
     t = re.sub(r"[*_`#>]+", "", t)
+    t = re.sub(r"\s+,", ",", t)
+    t = re.sub(r",\s*,+", ", ", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t
 
 
-class StreamingResampler24To48:
-    """Stateful zero-click 2x linear upsampler (24 kHz s16le -> 48 kHz s16le)."""
+class StreamingResampler:
+    """Stateful phase-continuous linear resampler (in_rate s16le -> out_rate s16le)."""
 
-    def __init__(self) -> None:
+    def __init__(self, in_rate: int, out_rate: int) -> None:
+        self.in_rate = int(in_rate)
+        self.out_rate = int(out_rate)
+        self._step = self.in_rate / self.out_rate if self.out_rate > 0 else 1.0
         self._prev: float | None = None
+        self._pos: float = 1.0
 
     def reset(self) -> None:
         self._prev = None
+        self._pos = 1.0
 
-    def process(self, pcm24_s16: bytes) -> bytes:
-        n = len(pcm24_s16) // 2
+    def process(self, pcm_s16: bytes) -> bytes:
+        if self.in_rate == self.out_rate:
+            return pcm_s16
+        n = len(pcm_s16) // 2
         if n == 0:
             return b""
-        x = np.frombuffer(pcm24_s16[: n * 2], dtype=np.int16).astype(np.float32)
-        first_prev = x[0] if self._prev is None else self._prev
-        out = np.empty(n * 2, dtype=np.float32)
-        prev_arr = np.empty_like(x)
-        prev_arr[0] = first_prev
-        if n > 1:
-            prev_arr[1:] = x[:-1]
-        out[0::2] = 0.5 * (prev_arr + x)
-        out[1::2] = x
+        x = np.frombuffer(pcm_s16[: n * 2], dtype=np.int16).astype(np.float32)
+        if self._prev is None:
+            self._prev = float(x[0])
+            self._pos = 1.0
+        if self._pos > n:
+            self._pos -= n
+            self._prev = float(x[-1])
+            return b""
+        ext = np.empty(n + 1, dtype=np.float32)
+        ext[0] = self._prev
+        ext[1:] = x
+        count = int((n - self._pos) / self._step) + 1
+        if count <= 0:
+            self._pos -= n
+            self._prev = float(x[-1])
+            return b""
+        ts = self._pos + np.arange(count, dtype=np.float64) * self._step
+        ts = ts[ts <= n + 1e-12]
+        if ts.size == 0:
+            self._pos -= n
+            self._prev = float(x[-1])
+            return b""
+        idx = np.floor(ts).astype(np.int64)
+        frac = (ts - idx).astype(np.float32)
+        idx0 = np.minimum(idx, n)
+        idx1 = np.minimum(idx + 1, n)
+        out = ext[idx0] * (1.0 - frac) + ext[idx1] * frac
+        self._pos = float(ts[-1] + self._step) - n
         self._prev = float(x[-1])
         return np.clip(np.rint(out), -32768.0, 32767.0).astype(np.int16).tobytes()
 
@@ -331,7 +423,7 @@ class EnergyVAD:
 
 
 class ClauseChunker:
-    """Splits streamed LLM tokens into low-latency speakable clauses for Qwen3-TTS."""
+    """Coalesces streamed LLM tokens into fluent clauses tuned for ZONOS3-Small prosody."""
 
     _SENT_END = re.compile(r"(?<=[.!?])\s+")
     _CLAUSE_END = re.compile(r"(?<=[,;:])\s+")
@@ -344,34 +436,49 @@ class ClauseChunker:
         self._buf += delta
         out: list[str] = []
         while True:
-            m = self._SENT_END.search(self._buf)
-            if m and len(self._buf[: m.start()].strip()) >= 4:
-                chunk = self._buf[: m.start()].strip()
-                self._buf = self._buf[m.end() :]
+            sent_min = 45 if not self._emitted_any else 120
+            clause_min = 90 if not self._emitted_any else 180
+            word_min = 130 if not self._emitted_any else 180
+            hard_max = 220
+
+            best_sent = None
+            for m in self._SENT_END.finditer(self._buf):
+                if len(self._buf[: m.start()].strip()) >= sent_min:
+                    best_sent = m
+                    break
+            if best_sent is not None:
+                chunk = self._buf[: best_sent.start()].strip()
+                self._buf = self._buf[best_sent.end() :]
                 out.append(chunk)
                 self._emitted_any = True
                 continue
-            if not self._emitted_any:
-                cm = self._CLAUSE_END.search(self._buf)
-                if cm and len(self._buf[: cm.start()].split()) >= 4:
-                    chunk = self._buf[: cm.start()].strip()
-                    self._buf = self._buf[cm.end() :]
+
+            if len(self._buf) >= clause_min:
+                best_clause = None
+                for cm in self._CLAUSE_END.finditer(self._buf):
+                    if len(self._buf[: cm.start()].strip()) >= clause_min:
+                        best_clause = cm
+                        break
+                if best_clause is not None:
+                    chunk = self._buf[: best_clause.start()].strip()
+                    self._buf = self._buf[best_clause.end() :]
                     out.append(chunk)
                     self._emitted_any = True
                     continue
-                words = self._buf.split()
-                if len(words) >= 12 and self._buf.endswith(" "):
-                    chunk = self._buf.strip()
-                    self._buf = ""
-                    out.append(chunk)
-                    self._emitted_any = True
-                    continue
-            if len(self._buf) >= 115:
-                sp = max(self._buf.rfind(", ", 55, 115), self._buf.rfind("; ", 55, 115))
+
+            if len(self._buf) >= word_min and self._buf.endswith(" "):
+                chunk = self._buf.strip()
+                self._buf = ""
+                out.append(chunk)
+                self._emitted_any = True
+                continue
+
+            if len(self._buf) >= hard_max:
+                sp = max(self._buf.rfind(", ", 100, hard_max), self._buf.rfind("; ", 100, hard_max))
                 if sp > 0:
-                    sp += 1  # include punctuation
+                    sp += 1
                 else:
-                    sp = self._buf.rfind(" ", 55, 115)
+                    sp = self._buf.rfind(" ", 100, hard_max)
                 if sp > 0:
                     chunk = self._buf[:sp].strip()
                     self._buf = self._buf[sp + 1 :]
@@ -397,7 +504,7 @@ class SessionConfig:
     server_tools_enabled: bool = True
     ptt_mode: bool = False
     output_sample_rate: int = DEFAULT_OUTPUT_SAMPLE_RATE_HZ
-    language: str = "english"
+    language: str = TTS_LANGUAGE
 
     def effective_instructions(self, extra_server_instructions: str) -> str:
         base = self.instructions.strip()
@@ -569,6 +676,40 @@ class VoiceGateway:
         )
         await self.warmup_thinker_prefix()
 
+    async def _transcribe_user_audio(self, wav_b64: str) -> str:
+        try:
+            r = await self.http.post(
+                f"{self.thinker_url}/v1/chat/completions",
+                json={
+                    "model": THINKER_MODEL,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "Transcribe the user audio verbatim. Output only the exact spoken words with no commentary or quotes.",
+                        },
+                        {
+                            "role": "user",
+                            "content": [{"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}],
+                        },
+                    ],
+                    "max_tokens": 96,
+                    "temperature": 0.0,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+                timeout=8.0,
+            )
+            if r.status_code != 200:
+                return ""
+            data = r.json()
+            choices = data.get("choices") or []
+            if not choices:
+                return ""
+            txt = (choices[0].get("message") or {}).get("content") or ""
+            return str(txt).strip()
+        except Exception as exc:
+            logger.debug("Async audio transcription skipped: %s", exc)
+            return ""
+
     async def shutdown(self) -> None:
         if self._owns_http:
             await self.http.aclose()
@@ -662,7 +803,19 @@ class VoiceGateway:
 
         self.active_sessions.add(session_id)
         history: list[dict[str, Any]] = []
+        audio_transcripts: dict[int, str] = {}
+        transcript_tasks: set[asyncio.Task[None]] = set()
         pcm_buffer = bytearray()
+
+        def schedule_audio_transcription(user_msg: dict[str, Any], wav_b64: str) -> None:
+            msg_key = id(user_msg)
+            async def _run_tx() -> None:
+                txt = await self._transcribe_user_audio(wav_b64)
+                if txt:
+                    audio_transcripts[msg_key] = txt
+            task = asyncio.create_task(_run_tx(), name=f"tx-{session_id}")
+            transcript_tasks.add(task)
+            task.add_done_callback(transcript_tasks.discard)
         vad = FishAtdVAD(self.http, ATD_URL, session_id, EnergyVAD())
         active_task: asyncio.Task[None] | None = None
         active_response_id: str | None = None
@@ -673,7 +826,7 @@ class VoiceGateway:
             async with ws_send_lock:
                 await self._send_json(ws, payload)
 
-        async def cancel_active_response(*, emit_cancelled: bool = True) -> None:
+        async def cancel_active_response(*, emit_cancelled: bool = True, insert_interrupted: bool = False) -> None:
             nonlocal active_task, active_response_id
             t = active_task
             rid = active_response_id
@@ -685,6 +838,8 @@ class VoiceGateway:
                     await t
                 except (asyncio.CancelledError, Exception):
                     pass
+            if insert_interrupted and history and history[-1].get("role") == "user":
+                history.append({"role": "assistant", "content": "[interrupted]"})
             if emit_cancelled and rid is not None:
                 try:
                     await safe_send(
@@ -713,7 +868,7 @@ class VoiceGateway:
             )
 
             tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
-            resampler = StreamingResampler24To48()
+            resampler = StreamingResampler(TTS_SAMPLE_RATE_HZ, cfg.output_sample_rate)
             emitted_audio_bytes = 0
             first_audio_ms: float | None = None
             prebuffer_ms = max(0, int(os.environ.get("FLARE_VOICE_PREBUFFER_MS", "240")))
@@ -757,7 +912,7 @@ class VoiceGateway:
 
                 async def _emit_raw24(raw24: bytes) -> None:
                     nonlocal prebuf_flushed
-                    out_pcm = resampler.process(raw24) if cfg.output_sample_rate == 48000 else raw24
+                    out_pcm = resampler.process(raw24) if cfg.output_sample_rate != TTS_SAMPLE_RATE_HZ else raw24
                     if not out_pcm:
                         return
                     if not prebuf_flushed:
@@ -773,32 +928,37 @@ class VoiceGateway:
                 # 2-way clause prefetch pipeline bounded to flare-voice-tts concurrency=2:
                 # synthesizes clause N+1 concurrently while streaming clause N to eliminate
                 # inter-clause TTFA gaps without over-queuing the GPU TTS server.
-                tts_sem = asyncio.Semaphore(2)
-                inflight: asyncio.Queue[tuple[asyncio.Queue[bytes | None], asyncio.Task[None]] | None] = asyncio.Queue(maxsize=2)
+                tts_sem = asyncio.Semaphore(TTS_CONCURRENCY)
+                inflight: asyncio.Queue[tuple[asyncio.Queue[bytes | None], asyncio.Task[None]] | None] = asyncio.Queue(maxsize=TTS_CONCURRENCY)
                 active_fetchers: set[asyncio.Task[None]] = set()
+                clause_count_box[0] = 0
 
                 async def _fetch_clause(spoken: str, out_q: asyncio.Queue[bytes | None]) -> None:
-                    # Proportional 12.5 Hz codec token ceiling (~12.5 tok/s) + non-zero seed
-                    # avoids deterministic seed=0 EOS misses on Qwen3-TTS.
-                    max_tts_tokens = max(48, min(320, int(len(spoken) * 1.8) + 40))
-                    tts_body = {
+                    # Proportional codec token ceiling + non-zero seed avoids deterministic
+                    # seed=0 EOS misses across 12.5-15 Hz streaming TTS models.
+                    max_tts_tokens = max(64, min(700, int(len(spoken) * 2.2) + 64))
+                    tts_body: dict[str, Any] = {
                         "model": TTS_MODEL,
                         "input": spoken,
                         "voice": cfg.voice,
-                        "language": cfg.language,
+                        "language": _normalize_tts_language(cfg.language),
                         "response_format": "pcm",
                         "stream": True,
                         "max_tokens": max_tts_tokens,
                         "seed": random.randint(1, 2_147_483_647),
                     }
-                    # Streaming trailing-silence cutoff: if Qwen3-TTS misses EOS and enters a
-                    # digital-silence self-loop (RMS < 25) for >= 0.64s (8 x 80ms frames) after
-                    # voiced speech, drop the dead-silence tail and close the stream immediately.
-                    frame_bytes = 3840  # 80 ms @ 24 kHz int16 mono (1 codec frame)
+                    if TTS_INSTRUCTIONS:
+                        inst_val = TTS_INSTRUCTIONS if TTS_INSTRUCTIONS.endswith("<|pad|>") else f"{TTS_INSTRUCTIONS}<|pad|>"
+                        tts_body["instructions"] = inst_val
+                        # Leading space keeps newline after <|pad|> unmerged as token 200 in SuperBPE.
+                        tts_body["input"] = " " + spoken
+                    # Trailing-silence cutoff (disabled when FLARE_TTS_SILENCE_CUTOFF_FRAMES=0).
+                    # Default 30 frames (2.0s @ 44.1 kHz, RMS < 10) preserves natural em-dash pauses.
+                    frame_bytes = 5880 if TTS_SAMPLE_RATE_HZ == 44100 else 3840
                     voiced_rms_thresh = 250.0
-                    silent_rms_thresh = 25.0
-                    max_trailing_silent_frames = 8
-                    keep_tail_frames = 2
+                    silent_rms_thresh = 10.0
+                    max_trailing_silent_frames = TTS_SILENCE_CUTOFF_FRAMES
+                    keep_tail_frames = 4
                     try:
                         async with tts_sem:
                             async with self.http.stream("POST", f"{self.tts_url}/v1/audio/speech", json=tts_body) as r:
@@ -823,7 +983,7 @@ class VoiceGateway:
                                             if rms >= voiced_rms_thresh:
                                                 voiced_seen = True
                                             await out_q.put(frame)
-                                        elif rms < silent_rms_thresh:
+                                        elif max_trailing_silent_frames > 0 and rms < silent_rms_thresh:
                                             pending_silent.append(frame)
                                             if len(pending_silent) >= max_trailing_silent_frames:
                                                 for tail_f in pending_silent[:keep_tail_frames]:
@@ -864,6 +1024,7 @@ class VoiceGateway:
                             spoken = _clean_for_tts(clause)
                             if not spoken:
                                 continue
+                            clause_count_box[0] += 1
                             out_q: asyncio.Queue[bytes | None] = asyncio.Queue()
                             ftask = asyncio.create_task(_fetch_clause(spoken, out_q), name=f"tts-fetch-{resp_id}")
                             active_fetchers.add(ftask)
@@ -909,6 +1070,10 @@ class VoiceGateway:
             full_text_parts: list[str] = []
             total_server_tools = 0
             total_client_tools = 0
+            cue_emitted = False
+            web_search_ran = False
+            last_finish_reason = ""
+            clause_count_box = [0]
             committed_history_len = len(history)
 
             async def emit_spoken_piece(piece: str, *, hop_parts: list[str] | None = None) -> None:
@@ -937,7 +1102,7 @@ class VoiceGateway:
                 sys_prompt = cfg.effective_instructions(self.tools.extra_system_instructions())
 
                 for hop in range(MAX_TOOL_HOPS):
-                    hop_allow_tools = allow_tools and (hop < MAX_TOOL_HOPS - 1) and cfg.tool_choice != "none"
+                    hop_allow_tools = allow_tools and (hop < MAX_TOOL_HOPS - 1) and cfg.tool_choice != "none" and not web_search_ran
                     msgs: list[dict[str, Any]] = []
                     if sys_prompt:
                         msgs.append({"role": "system", "content": sys_prompt})
@@ -962,7 +1127,7 @@ class VoiceGateway:
                     pending_tag_buf = ""
 
                     async def _stream_thinker_hop(body: dict[str, Any]) -> None:
-                        nonlocal in_inline_tool_call, pending_tag_buf
+                        nonlocal in_inline_tool_call, pending_tag_buf, last_finish_reason
                         async with self.http.stream("POST", f"{self.thinker_url}/v1/chat/completions", json=body) as r:
                             if r.status_code >= 400:
                                 err_txt = (await r.aread()).decode("utf-8", errors="replace")[:400]
@@ -980,6 +1145,9 @@ class VoiceGateway:
                                 choices = obj.get("choices") or []
                                 if not choices:
                                     continue
+                                fr = choices[0].get("finish_reason")
+                                if fr:
+                                    last_finish_reason = str(fr)
                                 delta = choices[0].get("delta") or {}
                                 text_piece = delta.get("content")
                                 if isinstance(text_piece, str) and text_piece:
@@ -1026,12 +1194,17 @@ class VoiceGateway:
                                         if isinstance(fn.get("arguments"), str):
                                             entry["arguments"] += fn["arguments"]
 
-                    _prune_old_audio_history(history)
+                    _compact_old_audio_history(history, audio_transcripts, max_audio_turns=MAX_AUDIO_TURNS_IN_HISTORY)
                     for attempt in range(3):
                         msgs = []
                         if sys_prompt:
                             msgs.append({"role": "system", "content": sys_prompt})
-                        msgs.extend(history[-MAX_HISTORY_MESSAGES:])
+                        msgs.extend(_safe_history_slice(history, MAX_HISTORY_MESSAGES))
+                        if not hop_allow_tools and total_server_tools > 0:
+                            msgs.append({
+                                "role": "system",
+                                "content": "Answer the user directly right now using the tool results above in 1 to 2 warm, concise spoken sentences. Do NOT call any tools, emit <tool_call> tags, or say you are searching again.",
+                            })
                         req_body["messages"] = msgs
                         try:
                             await _stream_thinker_hop(req_body)
@@ -1049,7 +1222,7 @@ class VoiceGateway:
 
                     if pending_tag_buf and not in_inline_tool_call:
                         await emit_spoken_piece(pending_tag_buf, hop_parts=hop_text_parts)
-                    if inline_tool_buf and not tool_calls_acc:
+                    if inline_tool_buf and not tool_calls_acc and hop_allow_tools:
                         for idx, parsed_tc in enumerate(_parse_inline_tool_calls("".join(inline_tool_buf))):
                             tool_calls_acc[idx] = parsed_tc
 
@@ -1085,9 +1258,10 @@ class VoiceGateway:
                         rem_pre = chunker.flush()
                         if rem_pre:
                             await tts_queue.put(rem_pre)
-                        if not hop_text:
+                        if not hop_text and not cue_emitted:
                             cue = next((self.tools.spoken_cue(tc["name"]) for tc in server_tcs if self.tools.spoken_cue(tc["name"])), "")
                             if cue:
+                                cue_emitted = True
                                 prefix = " " if full_text_parts and not full_text_parts[-1].endswith((" ", "\n")) else ""
                                 await emit_spoken_piece(f"{prefix}{cue} ")
                                 cue_rem = chunker.flush()
@@ -1110,6 +1284,8 @@ class VoiceGateway:
                             *(self.tools.execute(tc["name"], tc["arguments"]) for tc in server_tcs)
                         )
                         for tc, (ok, out_text, dur_ms) in zip(server_tcs, exec_results):
+                            if tc["name"] == "web_search" and ok and out_text.strip():
+                                web_search_ran = True
                             history.append({"role": "tool", "tool_call_id": tc["id"], "content": out_text})
                             await safe_send(
                                 {
@@ -1183,14 +1359,18 @@ class VoiceGateway:
                     }
                 )
                 logger.info(
-                    "Turn done resp=%s ttfa=%.0fms total=%.0fms audio=%.2fs chars=%d server_tools=%d client_tools=%d tail=%r",
+                    "Turn done resp=%s clauses=%d audio_clips=%d history=%d ttfa=%.0fms total=%.0fms audio=%.2fs chars=%d server_tools=%d client_tools=%d finish=%s tail=%r",
                     resp_id,
+                    clause_count_box[0],
+                    _count_audio_clips(history),
+                    len(history),
                     first_audio_ms or 0.0,
                     (time.perf_counter() - t0) * 1000.0,
                     emitted_audio_bytes / (cfg.output_sample_rate * 2),
                     len(full_text),
                     total_server_tools,
                     total_client_tools,
+                    last_finish_reason or "unknown",
                     full_text[-80:],
                 )
             except asyncio.CancelledError:
@@ -1284,8 +1464,18 @@ class VoiceGateway:
                             if isinstance(audio_obj.get("output"), Mapping)
                             else None
                         )
-                        if isinstance(out_fmt, Mapping) and out_fmt.get("rate") in (24000, 48000):
+                        if isinstance(out_fmt, Mapping) and out_fmt.get("rate") in (24000, 44100, 48000):
                             cfg.output_sample_rate = int(out_fmt["rate"])
+                    logger.info(
+                        "session.update id=%s voice=%s rate=%d server_tools=%s client_tools=%d tool_choice=%r ptt=%s",
+                        session_id,
+                        cfg.voice,
+                        cfg.output_sample_rate,
+                        cfg.server_tools_enabled,
+                        len(cfg.tools),
+                        cfg.tool_choice,
+                        cfg.ptt_mode,
+                    )
                     await safe_send(
                         {
                             "type": "session.updated",
@@ -1326,21 +1516,21 @@ class VoiceGateway:
                             elif ev_name == "speech_started" and not speaking:
                                 await safe_send({"type": "input_audio_buffer.speech_started", "event_id": _evt_id()})
                             elif ev_name == "utterance":
-                                await cancel_active_response(emit_cancelled=True)
+                                await cancel_active_response(emit_cancelled=True, insert_interrupted=True)
                                 await safe_send({"type": "input_audio_buffer.speech_stopped", "event_id": _evt_id()})
                                 item_id = f"item_{uuid.uuid4().hex[:16]}"
                                 await safe_send(
                                     {"type": "input_audio_buffer.committed", "event_id": _evt_id(), "item_id": item_id}
                                 )
                                 wav_b64 = _pcm16_to_wav_b64(ev_bytes)
-                                history.append(
-                                    {
-                                        "role": "user",
-                                        "content": [
-                                            {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}
-                                        ],
-                                    }
-                                )
+                                user_msg = {
+                                    "role": "user",
+                                    "content": [
+                                        {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}
+                                    ],
+                                }
+                                history.append(user_msg)
+                                schedule_audio_transcription(user_msg, wav_b64)
                                 start_response(allow_tools=True)
 
                 elif msg_type == "input_audio_buffer.clear":
@@ -1354,16 +1544,16 @@ class VoiceGateway:
                     item_id = f"item_{uuid.uuid4().hex[:16]}"
                     await safe_send({"type": "input_audio_buffer.committed", "event_id": _evt_id(), "item_id": item_id})
                     if len(audio_bytes) >= INPUT_SAMPLE_RATE_HZ * PCM16_BYTES_PER_SAMPLE // 5:
-                        await cancel_active_response(emit_cancelled=True)
+                        await cancel_active_response(emit_cancelled=True, insert_interrupted=True)
                         wav_b64 = _pcm16_to_wav_b64(audio_bytes)
-                        history.append(
-                            {
-                                "role": "user",
-                                "content": [
-                                    {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}
-                                ],
-                            }
-                        )
+                        user_msg = {
+                            "role": "user",
+                            "content": [
+                                {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}
+                            ],
+                        }
+                        history.append(user_msg)
+                        schedule_audio_transcription(user_msg, wav_b64)
                         start_response(allow_tools=True)
 
                 elif msg_type == "conversation.item.create":
@@ -1417,6 +1607,8 @@ class VoiceGateway:
         except WebSocketDisconnect:
             pass
         finally:
+            for tx_task in list(transcript_tasks):
+                tx_task.cancel()
             await cancel_active_response(emit_cancelled=False)
             self.active_sessions.discard(session_id)
 
@@ -1504,17 +1696,29 @@ def create_app(
         body = await request.json()
         body.setdefault("model", TTS_MODEL)
         body["voice"] = gw.resolve_voice(body.get("voice"))
-        body.setdefault("language", "english")
+        body["language"] = _normalize_tts_language(body.get("language"))
+        inst_raw = str(body.get("instructions") or "").strip()
+        if not inst_raw and TTS_INSTRUCTIONS:
+            inst_raw = TTS_INSTRUCTIONS
+        if inst_raw:
+            body["instructions"] = inst_raw if inst_raw.endswith("<|pad|>") else f"{inst_raw}<|pad|>"
+            inp = str(body.get("input") or "")
+            if inp and not inp.startswith(" "):
+                body["input"] = " " + inp
+
+        req = gw.http.build_request("POST", f"{gw.tts_url}/v1/audio/speech", json=body)
+        r = await gw.http.send(req, stream=True)
+        if r.status_code >= 400:
+            err_body = (await r.aread()).decode("utf-8", errors="replace")
+            await r.aclose()
+            raise HTTPException(status_code=r.status_code, detail=err_body)
 
         async def _gen():
-            async with gw.http.stream("POST", f"{gw.tts_url}/v1/audio/speech", json=body) as r:
-                if r.status_code >= 400:
-                    raise HTTPException(
-                        status_code=r.status_code,
-                        detail=(await r.aread()).decode("utf-8", errors="replace"),
-                    )
+            try:
                 async for chunk in r.aiter_bytes():
                     yield chunk
+            finally:
+                await r.aclose()
 
         fmt = str(body.get("response_format") or "wav").lower()
         ctype = {"wav": "audio/wav", "pcm": "audio/pcm", "flac": "audio/flac"}.get(fmt, "application/octet-stream")

@@ -300,7 +300,11 @@ class BraveSearchTool:
 
             params: dict[str, Any] = {"q": query, "count": count}
             freshness_raw = str(args.get("freshness") or "").strip().lower()
-            if freshness_raw in BRAVE_FRESHNESS_MAP:
+            q_low = query.lower()
+            is_weather_q = any(w in q_low for w in ("weather", "forecast", "temperature", "rain", "snow", "humid"))
+            if is_weather_q:
+                search_type = "web"
+            elif freshness_raw in BRAVE_FRESHNESS_MAP:
                 params["freshness"] = BRAVE_FRESHNESS_MAP[freshness_raw]
             elif freshness_raw in ("pd", "pw", "pm", "py"):
                 params["freshness"] = freshness_raw

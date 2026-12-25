@@ -24,10 +24,10 @@
 
 | Service | Node & Port | Model / Engine | Key Runtime Configuration |
 | :--- | :---: | :--- | :--- |
-| **`flare-voice-thinker-r0/r1`** | Node 1 & 2 (`:8020`) | `fishaudio/realtime1-mini-thinker` (**MXFP8 W8A8 TP2** + inline BF16 audio encoder) | `20.7 GiB`/rank, `--memory-limit -4G --kv-cache-limit 65536`, RoCEv2 port `29641`, cores `0-4,10-14` |
-| **`flare-voice-tts`** | Node 2 (`:8021`) | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` (Hyperflare `#1140` `Q8_0` streaming) | `~3.0 GiB`, `--memory-limit -2.5G --kv-cache-limit 8192`, concurrency `2`, `24 kHz` streaming PCM |
-| **`flare-voice-atd`** | Node 2 (`:8022`) | `fishaudio/realtime1-mini-atd` (`4.8B` BF16, `320 ms` chunks, `4`-chunk preroll) | `9.28 GiB`, isolated Triton `fla-core`, pre-warmed `run_preroll_head()`, `taskset -c 19`, `Nice=5`, `OMP_NUM_THREADS=1` |
-| **`flare-voice-gateway`** | Node 2 (`:8765`) | `flare_voice.gateway.server` (`/v1/realtime` WebSocket) | `Authorization: Bearer` only (query tokens rejected), `90 ms` prebuffer, 2-way TTS prefetch, streaming trailing-silence cutoff + `max_tokens` cap, MCP + `web_search` + `ask_deep_model` |
+| **`flare-voice-thinker-r0/r1`** | Node 1 & 2 (`:8020`) | `fishaudio/realtime1-mini-thinker` (**MXFP8 W8A8 TP2** + inline BF16 audio encoder) | `20.7 GiB`/rank, `--memory-limit -4G --kv-cache-limit 262144` (`41` prefix-cache snapshots), RoCEv2 port `29641`, cores `0-4,10-14` |
+| **`flare-voice-tts`** | Node 2 (`:8021`) | [`nepenth/zonos3-small-dgx-spark`](https://github.com/nepenth/zonos3-small-dgx-spark) (Recipe v3.1, native `44.1 kHz` streaming) or `Qwen/Qwen3-TTS-12Hz-1.7B-Base` (`24 kHz`) | Native Hyperflare streaming TTS (`:8021`); verified 4-suite baseline below uses `Qwen3-TTS-1.7B`, while live production runs ZONOS3-Small v3.1 (`44.1 kHz`, `0.38–0.49 RTF`) |
+| **`flare-voice-atd`** | Node 1 (`:8022`) | `fishaudio/realtime1-mini-atd` (`4.8B` BF16, `320 ms` chunks, `4`-chunk preroll) | `9.24 GiB`, isolated Triton `fla-core` + SM121 `causal_conv1d`, pre-warmed `run_preroll_head()`, `taskset -c 19`, `Nice=5`, `OMP_NUM_THREADS=1` |
+| **`flare-voice-gateway`** | Node 2 (`:8765`) | `flare_voice.gateway.server` (`/v1/realtime` WebSocket) | `Authorization: Bearer` only (query tokens rejected), `44.1 kHz` native PCM default (`aria_warm`), `90 ms` prebuffer, streaming trailing-silence cutoff, MCP + `web_search` + `ask_deep_model`, async audio-history compaction |
 
 ---
 
@@ -78,15 +78,15 @@ Both full JSON result sets are committed for full reproducibility:
   <img src="assets/upstream-pr-status.svg" alt="Upstream Hyperflare Voice PR Ledger as of 2026-12-20" width="100%" />
 </p>
 
-Verified upstream PR statuses as of **2026-12-20**:
+Verified upstream PR statuses as of **2026-12-25**:
 
 | Upstream PR | Status | What It Contributes |
 | :--- | :---: | :--- |
 | [`NVIDIA/hyperflare-inference#1140`](https://github.com/NVIDIA/hyperflare-inference/pull/1140) | **Merged** *(2026-12-17)* | Native autoregressive streaming TTS, voice cloning, `/v1/audio/speech`, and `/v1/audio/voices` |
 | [`NVIDIA/hyperflare-inference#1190`](https://github.com/NVIDIA/hyperflare-inference/pull/1190) | **Ready To Merge** | Allow `PromptRawText` on speech-only cores & size `audio_input` `max_body_bytes` (`0` blockers) |
-| [`local-inference-lab/hyperflare-recipes#503`](https://github.com/local-inference-lab/hyperflare-recipes/pull/503) | **Open (In Review)** | Native `Qwen/Qwen3-TTS-12Hz-1.7B-Base` streaming voice-cloning recipe |
-| [`NVIDIA/hyperflare-inference#1191`](https://github.com/NVIDIA/hyperflare-inference/pull/1191) | **Open (Stacked)** | FishOmni Slaney log-mel frontend and chunked Conv2d token geometry (stacked on `#1144`) |
-| [`local-inference-lab/hyperflare-recipes#504`](https://github.com/local-inference-lab/hyperflare-recipes/pull/504) | **Open (Stacked)** | FishOmni (`fishaudio/realtime1-mini-thinker`) TP1/TP2 recipe (stacked on `#448`; MXFP8 delta in `patches/0001-fish-omni-mxfp8.patch`) |
+| [`local-inference-lab/hyperflare-blackwell-recipes#503`](https://github.com/local-inference-lab/hyperflare-blackwell-recipes/pull/503) | **Open (In Review)** | Native `Qwen/Qwen3-TTS-12Hz-1.7B-Base` streaming voice-cloning recipe |
+| [`NVIDIA/hyperflare-inference#1191`](https://github.com/NVIDIA/hyperflare-inference/pull/1191) | **Closed (Upstream Prereq Closed)** | FishOmni Slaney log-mel frontend and chunked Conv2d token geometry (prerequisite `#1144` closed upstream) |
+| [`local-inference-lab/hyperflare-blackwell-recipes#504`](https://github.com/local-inference-lab/hyperflare-blackwell-recipes/pull/504) | **Closed (Upstream Prereq Closed)** | FishOmni (`fishaudio/realtime1-mini-thinker`) TP1/TP2 recipe (prerequisite `#448` closed upstream; MXFP8 delta preserved in `patches/0001-fish-omni-mxfp8.patch`) |
 
 ---
 

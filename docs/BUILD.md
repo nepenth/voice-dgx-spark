@@ -31,9 +31,9 @@ LLM_SWITCH_COHOSTED_WORKER_SERVICES="flare-voice-thinker-r1.service flare-voice-
 Manual startup order:
 
 1. **Primary LLM** (`:8000`, Node 1 + Node 2) — pinned to Cortex-X925 P-cores (`5-9,15-19`, `Nice=0`).
-2. **`flare-voice-thinker-r0`** (Node 1 `:8020`) + **`flare-voice-thinker-r1`** (Node 2) — MXFP8 W8A8 TP2 over RoCEv2 port `29641`, pinned to Cortex-A725 cores (`0-4,10-14`), `--memory-limit -4G --kv-cache-limit 65536`.
-3. **`flare-voice-tts`** (Node 2 `:8021`) — `qwen3-tts-1.7b-base` (`Q8_0`), `--memory-limit -2.5G --kv-cache-limit 8192`, concurrency `2`, pinned to `0-4,10-14`.
-4. **`flare-voice-atd`** (Node 2 `:8022`) — `fishaudio/realtime1-mini-atd`, `fla-core` isolated in `/opt/flare-voice/atd_deps`, pinned to single X925 core `19` with `Nice=5` and `OMP_NUM_THREADS=1`.
+2. **`flare-voice-thinker-r0`** (Node 1 `:8020`) + **`flare-voice-thinker-r1`** (Node 2) — MXFP8 W8A8 TP2 over RoCEv2 port `29641`, pinned to Cortex-A725 cores (`0-4,10-14`), `--memory-limit -4G --kv-cache-limit 262144` (`41` prefix-cache snapshots, `~1.4 GiB` KV/rank).
+3. **`flare-voice-tts`** (Node 2 `:8021`) — [`nepenth/zonos3-small-dgx-spark`](https://github.com/nepenth/zonos3-small-dgx-spark) native Hyperflare Recipe v3.1 (`44.1 kHz` streaming PCM) or `qwen3-tts-1.7b-base` (`Q8_0`, `24 kHz`), pinned to `0-4,10-14`.
+4. **`flare-voice-atd`** (Node 1 `:8022`) — `fishaudio/realtime1-mini-atd`, `fla-core` + SM121 `causal_conv1d` isolated in `/opt/flare-voice/atd_deps`, pinned to single X925 core `19` with `Nice=5` and `OMP_NUM_THREADS=1`.
 5. **`flare-voice-gateway`** (Node 2 `:8765`) — OpenAI-compatible `/v1/realtime` WebSocket server, `--ws websockets-sansio`, `FLARE_VOICE_PREBUFFER_MS=90`, pinned to `4,14`.
 
 ## 3. Applying the Fish Thinker MXFP8 Patch
