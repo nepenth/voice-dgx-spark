@@ -1454,6 +1454,13 @@ class VoiceGateway:
                         cfg.tool_choice = sess["tool_choice"]
                     if isinstance(sess.get("server_tools"), bool):
                         cfg.server_tools_enabled = sess["server_tools"]
+                    elif isinstance(sess.get("tools"), list):
+                        # When a client explicitly supplies its own tool list (e.g., Matrix room
+                        # facilitation with `tools: [delegate]`), honor that toolset cleanly without
+                        # injecting competing gateway server tools or server-tool instructions.
+                        # Clients that omit `tools` (General Live Voice) or pass `server_tools: true`
+                        # keep server tools enabled.
+                        cfg.server_tools_enabled = len(cfg.tools) == 0 and cfg.tool_choice != "none"
                     if "turn_detection" in sess:
                         td = sess["turn_detection"]
                         cfg.ptt_mode = td is None or (isinstance(td, Mapping) and td.get("type") is None)
