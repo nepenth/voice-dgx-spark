@@ -948,10 +948,7 @@ class VoiceGateway:
                         "seed": random.randint(1, 2_147_483_647),
                     }
                     if TTS_INSTRUCTIONS:
-                        inst_val = TTS_INSTRUCTIONS if TTS_INSTRUCTIONS.endswith("<|pad|>") else f"{TTS_INSTRUCTIONS}<|pad|>"
-                        tts_body["instructions"] = inst_val
-                        # Leading space keeps newline after <|pad|> unmerged as token 200 in SuperBPE.
-                        tts_body["input"] = " " + spoken
+                        tts_body["instructions"] = TTS_INSTRUCTIONS
                     # Trailing-silence cutoff (disabled when FLARE_TTS_SILENCE_CUTOFF_FRAMES=0).
                     # Default 30 frames (2.0s @ 44.1 kHz, RMS < 10) preserves natural em-dash pauses.
                     frame_bytes = 5880 if TTS_SAMPLE_RATE_HZ == 44100 else 3840
@@ -1708,10 +1705,7 @@ def create_app(
         if not inst_raw and TTS_INSTRUCTIONS:
             inst_raw = TTS_INSTRUCTIONS
         if inst_raw:
-            body["instructions"] = inst_raw if inst_raw.endswith("<|pad|>") else f"{inst_raw}<|pad|>"
-            inp = str(body.get("input") or "")
-            if inp and not inp.startswith(" "):
-                body["input"] = " " + inp
+            body["instructions"] = inst_raw
 
         req = gw.http.build_request("POST", f"{gw.tts_url}/v1/audio/speech", json=body)
         r = await gw.http.send(req, stream=True)
