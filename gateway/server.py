@@ -77,6 +77,8 @@ TTS_INSTRUCTIONS = os.environ.get("FLARE_TTS_INSTRUCTIONS", "").strip()
 
 THINKER_URL = os.environ.get("FLARE_THINKER_URL", "http://127.0.0.1:8020").rstrip("/")
 THINKER_MODEL = os.environ.get("FLARE_THINKER_MODEL", "fish-realtime1-mini-thinker")
+THINKER_ASR_MODE = os.environ.get("FLARE_THINKER_ASR_MODE", "chat").strip().lower()
+AUDIO_TRANSCRIPT_WAIT_TIMEOUT_S = max(0.0, float(os.environ.get("FLARE_AUDIO_TRANSCRIPT_WAIT_S", "2.5")))
 TTS_URL = os.environ.get("FLARE_TTS_URL", "http://127.0.0.1:8021").rstrip("/")
 ATD_URL = os.environ.get("FLARE_VOICE_ATD_URL", "http://127.0.0.1:8022").rstrip("/")
 TTS_MODEL = os.environ.get("FLARE_TTS_MODEL", "zonos3-small")
@@ -230,6 +232,36 @@ def _compact_old_audio_history(
         msg = history[i]
         tx = audio_transcripts.pop(id(msg), "").strip()
         msg["content"] = tx if tx else "[earlier spoken message]"
+
+
+async def _await_pending_audio_transcripts(
+    history: list[dict[str, Any]],
+    pending_tasks: dict[int, asyncio.Task[None]],
+    max_audio_turns: int = MAX_AUDIO_TURNS_IN_HISTORY,
+    timeout_s: float = AUDIO_TRANSCRIPT_WAIT_TIMEOUT_S,
+) -> None:
+    """Await in-flight transcription tasks for audio turns about to be compacted."""
+    if timeout_s <= 0 or not pending_tasks:
+        return
+    audio_indices = [
+        i
+        for i, m in enumerate(history)
+        if m.get("role") == "user"
+        and isinstance(m.get("content"), list)
+        and any(isinstance(c, Mapping) and c.get("type") == "input_audio" for c in m["content"])
+    ]
+    if len(audio_indices) <= max_audio_turns:
+        return
+    wait_tasks = []
+    for i in audio_indices[:-max_audio_turns]:
+        task = pending_tasks.get(id(history[i]))
+        if task is not None and not task.done():
+            wait_tasks.append(task)
+    if wait_tasks:
+        try:
+            await asyncio.wait_for(asyncio.gather(*wait_tasks, return_exceptions=True), timeout=timeout_s)
+        except asyncio.TimeoutError:
+            pass
 
 
 def _safe_history_slice(history: list[dict[str, Any]], limit: int = MAX_HISTORY_MESSAGES) -> list[dict[str, Any]]:
@@ -677,6 +709,23 @@ class VoiceGateway:
         await self.warmup_thinker_prefix()
 
     async def _transcribe_user_audio(self, wav_b64: str) -> str:
+        if THINKER_ASR_MODE == "whisper":
+            try:
+                wav_bytes = base64.b64decode(wav_b64)
+                r = await self.http.post(
+                    f"{self.thinker_url}/v1/audio/transcriptions",
+                    data={"model": THINKER_MODEL},
+                    files={"file": ("turn.wav", wav_bytes, "audio/wav")},
+                    timeout=8.0,
+                )
+                if r.status_code == 200:
+                    txt = str((r.json() or {}).get("text") or "").strip()
+                    if txt:
+                        return txt
+                else:
+                    logger.debug("Whisper ASR HTTP %s; falling back to chat ASR", r.status_code)
+            except Exception as exc:
+                logger.debug("Whisper ASR failed (%s); falling back to chat ASR", exc)
         try:
             r = await self.http.post(
                 f"{self.thinker_url}/v1/chat/completions",
@@ -805,16 +854,21 @@ class VoiceGateway:
         history: list[dict[str, Any]] = []
         audio_transcripts: dict[int, str] = {}
         transcript_tasks: set[asyncio.Task[None]] = set()
+        transcript_tasks_by_msg: dict[int, asyncio.Task[None]] = {}
         pcm_buffer = bytearray()
 
         def schedule_audio_transcription(user_msg: dict[str, Any], wav_b64: str) -> None:
             msg_key = id(user_msg)
             async def _run_tx() -> None:
-                txt = await self._transcribe_user_audio(wav_b64)
-                if txt:
-                    audio_transcripts[msg_key] = txt
+                try:
+                    txt = await self._transcribe_user_audio(wav_b64)
+                    if txt:
+                        audio_transcripts[msg_key] = txt
+                finally:
+                    transcript_tasks_by_msg.pop(msg_key, None)
             task = asyncio.create_task(_run_tx(), name=f"tx-{session_id}")
             transcript_tasks.add(task)
+            transcript_tasks_by_msg[msg_key] = task
             task.add_done_callback(transcript_tasks.discard)
         vad = FishAtdVAD(self.http, ATD_URL, session_id, EnergyVAD())
         active_task: asyncio.Task[None] | None = None
@@ -1191,6 +1245,11 @@ class VoiceGateway:
                                         if isinstance(fn.get("arguments"), str):
                                             entry["arguments"] += fn["arguments"]
 
+                    await _await_pending_audio_transcripts(
+                        history,
+                        transcript_tasks_by_msg,
+                        max_audio_turns=MAX_AUDIO_TURNS_IN_HISTORY,
+                    )
                     _compact_old_audio_history(history, audio_transcripts, max_audio_turns=MAX_AUDIO_TURNS_IN_HISTORY)
                     for attempt in range(3):
                         msgs = []
