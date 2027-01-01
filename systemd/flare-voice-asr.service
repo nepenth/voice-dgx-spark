@@ -1,0 +1,32 @@
+[Unit]
+Description=Hyperflare Live Voice ASR + Tone Perception (Cohere Transcribe 2 Nano + Jev-Tiny)
+After=network-online.target flare-cluster.service
+Wants=network-online.target
+
+[Service]
+Nice=5
+Type=simple
+User=flare
+Group=flare
+WorkingDirectory=/opt/flare-voice
+OOMScoreAdjust=500
+Environment=ASR_HOST=127.0.0.1
+Environment=ASR_PORT=8023
+Environment=ASR_MODEL_DIR=/var/cache/flare-voice/models/cohere-transcribe-2.0-nano
+Environment=ASR_LANGUAGE=en
+Environment=ASR_JEV_ENABLED=1
+Environment=ASR_JEV_MODEL_DIR=/var/cache/flare-voice/models/qwen-audio-3.1-jev-tiny
+Environment=ASR_JEV_THRESHOLD=0.92
+Environment=ASR_JEV_MARGIN=0.65
+Environment=HF_HOME=/var/cache/flare-voice/hf
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=TRITON_CACHE_DIR=/var/cache/flare-voice/triton
+Environment=PYTHONPATH=/opt/flare-voice/asr_deps
+ExecStart=/usr/bin/taskset -c 18,19 /opt/flare/.venv/bin/python /opt/flare-voice/asr_server.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -16,7 +16,25 @@
 
 ---
 
-## Architecture
+## Voice Stack v4.0 (Live Production Default — Decoupled ASR + Primary LLM)
+
+> **Promoted 2027-01-01:** Replaced the `45.5 GiB` TP2 dense `fish-realtime1-mini-thinker` (`:8020`) with a decoupled **`2.72 GiB`** dual-CUDA-stream perception front-end (**`Cohere Transcribe 2 Nano`** + calibrated **`Qwen-Audio-3.1-Jev-Tiny`**) feeding the existing primary **Mistral 5 Nano v3.8 (`:8000`)** — reclaiming **`~41–42 GiB`** of cluster memory while improving TTFT, reasoning, and multi-tool accuracy.
+
+| Service | Node & Port | Model / Engine | Footprint / Key Config |
+| :--- | :---: | :--- | :--- |
+| **`flare-voice-asr`** | Node 1 (`:8023`) | `CohereLabs/cohere-transcribe-2.0-nano` + `FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny` (BF16, TF32, dual CUDA streams) | **`2.72 GiB` VRAM** · `T=0.92, M=0.65` (`0/12` neutral/silence FP, `3/4` prosody recall) · `~1 ms` Jev overlap overhead · `0 ms` silence skip (`RMS < 40`) |
+| **`flare-voice-atd`** | Node 1 (`:8022`) | `fishaudio/realtime1-mini-atd` (`4.8B` BF16, `320 ms` chunks) | `9.24 GiB`, isolated Triton `fla-core`, `taskset -c 19`, `Nice=5` |
+| **`flare-voice-tts`** | Node 2 (`:8021`) | `ZONOS3-Small` Recipe v3.3 (`C=2`, `44.1 kHz`, `#1649` `--cuda-stream-priority high` under MPS) | `37.6 GiB` · `nova_sharp` default (`4` voices) · `~454 ms` warm TTFA |
+| **`flare-voice-gateway`** | Node 2 (`:8765`) | `flare_voice.gateway.server` (`/v1/realtime` WebSocket) | Routes ASR transcripts to `:8000` (`enable_thinking=false`, `temp=0.4`, `max_tokens=240` default / `512` custom), system-role natural-language tone hints (`0` leaks), tuned `ClauseChunker` (`24/55/85`), `[deep_model]` disabled to avoid self-recursion |
+
+**Verified v4.0 Results (vs. retired Fish Thinker TP2):**
+- **Cluster `MemAvailable`:** Node 1 **`48 GiB`** (up from `29 GiB`) · Node 2 **`28 GiB`** (up from `6.0 GiB`) · **`Swap: 0 B`**
+- **Brain TTFT (p50):** **`112.6 ms`** vs `243.4 ms` (**`2.16×` faster**) · **Blind order-swapped A/B v2:** **Nano `4` – `3` Thinker (`5` ties)**, `0/15` cue leaks, `0/15` tool-tag leaks
+- **Live `:8765` WebSocket 8-turn suite:** **`884.7 ms`** (`conv_t3`, `767 ms` gw) / **`941.4 ms`** (`conv_t2`, `840 ms` gw) real client E2E TTFA, `web_search` `910.5 ms` OK, `0.0000%` clipping, exact 3-turn recall, `0` silence hallucinations
+
+---
+
+## Architecture (Historical v3.x 4-Suite Baseline — Retired Fish Thinker TP2)
 
 <p align="center">
   <img src="assets/voice-architecture.svg" alt="2x NVIDIA DGX Spark Co-Hosted Full-Duplex Voice Stack Architecture" width="100%" />

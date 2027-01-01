@@ -1,5 +1,7 @@
 # Optional tool configuration. The gateway falls back to environment variables
 # when this file is absent. All integrations are disabled in this example.
+# Disable [deep_model] when the primary LLM (:8000) is already serving as the
+# voice brain (prevents self-recursive thinking tool calls).
 [deep_model]
 enabled = false
 url = "http://127.0.0.1:8000/v1"
@@ -9,6 +11,7 @@ enable_thinking = false
 max_tokens = 1536
 temperature = 0.0
 timeout_s = 90
+spoken_cue = "One second, let me think that through."
 
 [web_search]
 enabled = false

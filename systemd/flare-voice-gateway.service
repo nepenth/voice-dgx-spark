@@ -1,5 +1,5 @@
 [Unit]
-Description=Hyperflare Voice Realtime WebSocket Gateway
+Description=Hyperflare Live Voice Gateway (Cohere ASR + Primary LLM + ZONOS3-Small -> :8765)
 After=network-online.target flare-voice-tts.service
 Wants=network-online.target
 StartLimitIntervalSec=300
@@ -11,6 +11,9 @@ User=flare
 Group=flare
 WorkingDirectory=/opt/flare-voice
 EnvironmentFile=/etc/flare-voice/gateway.env
+Environment=FLARE_ASR_URL=http://127.0.0.1:8023
+Environment=FLARE_THINKER_URL=http://127.0.0.1:8000
+Environment=FLARE_THINKER_MODEL=primary-llm
 Environment=FLARE_VOICE_PREBUFFER_MS=90
 OOMScoreAdjust=500
 LimitNOFILE=65536

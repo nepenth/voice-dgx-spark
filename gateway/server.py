@@ -78,6 +78,14 @@ TTS_INSTRUCTIONS = os.environ.get("FLARE_TTS_INSTRUCTIONS", "").strip()
 THINKER_URL = os.environ.get("FLARE_THINKER_URL", "http://127.0.0.1:8020").rstrip("/")
 THINKER_MODEL = os.environ.get("FLARE_THINKER_MODEL", "fish-realtime1-mini-thinker")
 THINKER_ASR_MODE = os.environ.get("FLARE_THINKER_ASR_MODE", "chat").strip().lower()
+THINKER_ENABLE_THINKING = os.environ.get("FLARE_THINKER_ENABLE_THINKING", "0").strip().lower() in ("1", "true", "yes", "on")
+THINKER_MAX_TOKENS = max(64, int(os.environ.get("FLARE_THINKER_MAX_TOKENS", "512")))
+VOICE_DEFAULT_MAX_TOKENS = max(64, int(os.environ.get("FLARE_VOICE_DEFAULT_MAX_TOKENS", "512")))
+TTS_FIRST_SENT_MIN = max(12, int(os.environ.get("FLARE_TTS_FIRST_SENT_MIN", "24")))
+TTS_FIRST_CLAUSE_MIN = max(24, int(os.environ.get("FLARE_TTS_FIRST_CLAUSE_MIN", "55")))
+TTS_FIRST_WORD_MIN = max(40, int(os.environ.get("FLARE_TTS_FIRST_WORD_MIN", "85")))
+THINKER_TEMPERATURE = float(os.environ.get("FLARE_THINKER_TEMPERATURE", "0.4"))
+ASR_URL = os.environ.get("FLARE_ASR_URL", "").strip().rstrip("/")
 AUDIO_TRANSCRIPT_WAIT_TIMEOUT_S = max(0.0, float(os.environ.get("FLARE_AUDIO_TRANSCRIPT_WAIT_S", "2.5")))
 TTS_URL = os.environ.get("FLARE_TTS_URL", "http://127.0.0.1:8021").rstrip("/")
 ATD_URL = os.environ.get("FLARE_VOICE_ATD_URL", "http://127.0.0.1:8022").rstrip("/")
@@ -91,13 +99,14 @@ MAX_SESSIONS = int(os.environ.get("FLARE_VOICE_MAX_SESSIONS", "4"))
 DEFAULT_SYSTEM_INSTRUCTIONS = (
     "You are a warm, friendly, relaxed, natural live voice assistant. "
     "Speak with a helpful, upbeat, approachable tone—never clipped or annoyed. "
-    "Keep spoken replies conversational and clear (typically 1 to 3 short sentences) "
-    "unless the user asks for more detail. Avoid markdown formatting, bullet lists, or code fences "
+    "Keep spoken replies crisp and conversational (1 to 2 short sentences for simple questions, "
+    "expanding only when the user explicitly asks for detail or a full summary). "
+    "Avoid markdown formatting, bullet lists, parenthetical formulas, code fences, or stage directions "
     "in spoken responses. "
     "Whenever the user asks for live information (weather, news, scores, prices, current facts) "
-    "or a smart-home action, invoke the tool immediately in the same turn. "
+    "or a smart-home/device action (lights, switches, sensors, thermostat), invoke the appropriate tool immediately in the same turn. "
     "Never say 'let me look that up', 'I am checking', or 'still working on it' in plain text "
-    "without actually emitting the tool call—nothing is searched unless you call a tool, "
+    "without actually emitting the tool call—nothing is searched or controlled unless you call a tool, "
     "and the system automatically speaks a short cue when you call one. After receiving tool results, immediately answer the user in plain conversational speech using those results—do not call the same search again or emit <tool_call> tags."
 )
 
@@ -294,7 +303,8 @@ class _ThinkerHttpError(RuntimeError):
 
 
 def _clean_for_tts(text: str) -> str:
-    t = re.sub(r"<tool_call>.*", " ", text, flags=re.DOTALL)
+    t = re.sub(r"^\s*\[(?:voice_cue|audio_cue|tone)[^\]]*\]\s*", "", text, flags=re.IGNORECASE)
+    t = re.sub(r"<tool_call>.*", " ", t, flags=re.DOTALL)
     t = re.sub(r"</?(?:tool_call|function|parameter)[^>]*>", " ", t)
     t = re.sub(r"```.*?```", " ", t, flags=re.DOTALL)
     t = t.replace("\u2014", ", ").replace("\u2013", ", ")
@@ -468,9 +478,9 @@ class ClauseChunker:
         self._buf += delta
         out: list[str] = []
         while True:
-            sent_min = 45 if not self._emitted_any else 120
-            clause_min = 90 if not self._emitted_any else 180
-            word_min = 130 if not self._emitted_any else 180
+            sent_min = TTS_FIRST_SENT_MIN if not self._emitted_any else 120
+            clause_min = TTS_FIRST_CLAUSE_MIN if not self._emitted_any else 180
+            word_min = TTS_FIRST_WORD_MIN if not self._emitted_any else 180
             hard_max = 220
 
             best_sent = None
@@ -666,6 +676,7 @@ class VoiceGateway:
         http: httpx.AsyncClient | None = None,
         thinker_url: str | None = None,
         tts_url: str | None = None,
+        asr_url: str | None = None,
     ) -> None:
         self.http = http or httpx.AsyncClient(
             timeout=httpx.Timeout(connect=5.0, read=120.0, write=30.0, pool=10.0),
@@ -674,9 +685,26 @@ class VoiceGateway:
         self._owns_http = http is None
         self.thinker_url = (thinker_url or THINKER_URL).rstrip("/")
         self.tts_url = (tts_url or TTS_URL).rstrip("/")
+        self.asr_url = (ASR_URL if asr_url is None else asr_url).strip().rstrip("/")
         self.tools = tools if tools is not None else ToolRegistry.from_toml_file(TOOLS_CONFIG_PATH)
         self.registered_voices: list[str] = [DEFAULT_VOICE]
         self.active_sessions: set[str] = set()
+
+    async def _transcribe_via_asr(self, pcm16: bytes) -> dict[str, Any]:
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(INPUT_SAMPLE_RATE_HZ)
+            wf.writeframes(pcm16)
+        r = await self.http.post(
+            f"{self.asr_url}/v1/audio/transcriptions",
+            content=buf.getvalue(),
+            headers={"Content-Type": "audio/wav"},
+            timeout=8.0,
+        )
+        r.raise_for_status()
+        return dict(r.json() or {})
 
     async def warmup_thinker_prefix(self) -> None:
         try:
@@ -690,7 +718,7 @@ class VoiceGateway:
                 ],
                 "max_tokens": 1,
                 "temperature": 0.0,
-                "chat_template_kwargs": {"enable_thinking": False},
+                "chat_template_kwargs": {"enable_thinking": THINKER_ENABLE_THINKING},
             }
             schemas = self.tools.server_tool_specs()
             if schemas:
@@ -906,7 +934,7 @@ class VoiceGateway:
                 except Exception:
                     pass
 
-        async def run_response(*, allow_tools: bool = True) -> None:
+        async def run_response(*, allow_tools: bool = True, tone_hint: str = "") -> None:
             nonlocal active_response_id, last_tool_call_id
             resp_id = f"resp_{uuid.uuid4().hex[:16]}"
             item_id = f"item_{uuid.uuid4().hex[:16]}"
@@ -1151,6 +1179,10 @@ class VoiceGateway:
                 server_specs = self.tools.server_tool_specs() if cfg.server_tools_enabled else []
                 merged_tools, server_owned_names = merge_tool_specs(cfg.tools, server_specs)
                 sys_prompt = cfg.effective_instructions(self.tools.extra_system_instructions())
+                if tone_hint:
+                    sys_prompt = f"{sys_prompt}\n\n{tone_hint}".strip() if sys_prompt else tone_hint
+                is_default_voice_prompt = (cfg.instructions.strip() == DEFAULT_SYSTEM_INSTRUCTIONS.strip())
+                turn_max_tokens = VOICE_DEFAULT_MAX_TOKENS if is_default_voice_prompt else THINKER_MAX_TOKENS
 
                 for hop in range(MAX_TOOL_HOPS):
                     hop_allow_tools = allow_tools and (hop < MAX_TOOL_HOPS - 1) and cfg.tool_choice != "none" and not web_search_ran
@@ -1163,9 +1195,9 @@ class VoiceGateway:
                         "model": cfg.model,
                         "messages": msgs,
                         "stream": True,
-                        "max_tokens": 512,
-                        "temperature": 0.6,
-                        "chat_template_kwargs": {"enable_thinking": False},
+                        "max_tokens": turn_max_tokens,
+                        "temperature": THINKER_TEMPERATURE,
+                        "chat_template_kwargs": {"enable_thinking": THINKER_ENABLE_THINKING},
                     }
                     if hop_allow_tools and merged_tools:
                         req_body["tools"] = merged_tools
@@ -1457,9 +1489,59 @@ class VoiceGateway:
                 if active_response_id == resp_id:
                     active_response_id = None
 
-        def start_response(*, allow_tools: bool = True) -> None:
+        def start_response(*, allow_tools: bool = True, tone_hint: str = "") -> None:
             nonlocal active_task
-            active_task = asyncio.create_task(run_response(allow_tools=allow_tools), name=f"turn-{session_id}")
+            active_task = asyncio.create_task(
+                run_response(allow_tools=allow_tools, tone_hint=tone_hint),
+                name=f"turn-{session_id}",
+            )
+
+        async def handle_committed_audio(audio_bytes: bytes, item_id: str) -> None:
+            if self.asr_url:
+                try:
+                    asr_res = await self._transcribe_via_asr(audio_bytes)
+                except Exception as exc:
+                    logger.warning("ASR request failed (%s); falling back to error event", exc)
+                    await self._send_error(ws, f"ASR error: {exc}", code="server_error", err_type="server_error")
+                    return
+                transcript = str(asr_res.get("text") or "").strip()
+                tone_hint = str(asr_res.get("tone_hint") or "").strip()
+                tone = str(asr_res.get("tone") or "neutral")
+                logger.info(
+                    "ASR ok item=%s tone=%s score=%.2f asr=%.0fms jev=%.0fms total=%.0fms chars=%d text=%r",
+                    item_id,
+                    tone,
+                    float(asr_res.get("tone_score") or 0.0),
+                    float(asr_res.get("asr_ms") or 0.0),
+                    float(asr_res.get("jev_ms") or 0.0),
+                    float(asr_res.get("total_ms") or 0.0),
+                    len(transcript),
+                    transcript[:80],
+                )
+                if not transcript:
+                    logger.info("ASR returned empty/silence for item=%s; skipping turn", item_id)
+                    return
+                history.append({"role": "user", "content": transcript})
+                await safe_send(
+                    {
+                        "type": "conversation.item.input_audio_transcription.completed",
+                        "event_id": _evt_id(),
+                        "item_id": item_id,
+                        "transcript": transcript,
+                    }
+                )
+                start_response(allow_tools=True, tone_hint=tone_hint)
+            else:
+                wav_b64 = _pcm16_to_wav_b64(audio_bytes)
+                user_msg = {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}
+                    ],
+                }
+                history.append(user_msg)
+                schedule_audio_transcription(user_msg, wav_b64)
+                start_response(allow_tools=True)
 
         try:
             while True:
@@ -1585,16 +1667,7 @@ class VoiceGateway:
                                 await safe_send(
                                     {"type": "input_audio_buffer.committed", "event_id": _evt_id(), "item_id": item_id}
                                 )
-                                wav_b64 = _pcm16_to_wav_b64(ev_bytes)
-                                user_msg = {
-                                    "role": "user",
-                                    "content": [
-                                        {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}
-                                    ],
-                                }
-                                history.append(user_msg)
-                                schedule_audio_transcription(user_msg, wav_b64)
-                                start_response(allow_tools=True)
+                                await handle_committed_audio(ev_bytes, item_id)
 
                 elif msg_type == "input_audio_buffer.clear":
                     pcm_buffer.clear()
@@ -1608,16 +1681,7 @@ class VoiceGateway:
                     await safe_send({"type": "input_audio_buffer.committed", "event_id": _evt_id(), "item_id": item_id})
                     if len(audio_bytes) >= INPUT_SAMPLE_RATE_HZ * PCM16_BYTES_PER_SAMPLE // 5:
                         await cancel_active_response(emit_cancelled=True, insert_interrupted=True)
-                        wav_b64 = _pcm16_to_wav_b64(audio_bytes)
-                        user_msg = {
-                            "role": "user",
-                            "content": [
-                                {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}}
-                            ],
-                        }
-                        history.append(user_msg)
-                        schedule_audio_transcription(user_msg, wav_b64)
-                        start_response(allow_tools=True)
+                        await handle_committed_audio(audio_bytes, item_id)
 
                 elif msg_type == "conversation.item.create":
                     item = msg.get("item")
@@ -1719,6 +1783,7 @@ def create_app(
     async def readyz() -> JSONResponse:
         thinker_ok = False
         tts_ok = False
+        asr_ok = True if not gw.asr_url else False
         try:
             r1 = await gw.http.get(f"{gw.thinker_url}/v1/models", timeout=2.0)
             thinker_ok = r1.status_code == 200
@@ -1729,14 +1794,21 @@ def create_app(
             tts_ok = r2.status_code == 200
         except Exception:
             pass
+        if gw.asr_url:
+            try:
+                r3 = await gw.http.get(f"{gw.asr_url}/readyz", timeout=2.0)
+                asr_ok = r3.status_code == 200
+            except Exception:
+                pass
         if tts_ok and not gw.registered_voices:
             await gw.ensure_voices_registered()
-        ok = thinker_ok and tts_ok
+        ok = thinker_ok and tts_ok and asr_ok
         return JSONResponse(
             {
                 "ok": ok,
                 "thinker": thinker_ok,
                 "tts": tts_ok,
+                "asr": asr_ok if gw.asr_url else None,
                 "voices": gw.registered_voices,
                 "tools": gw.tools.summary(),
             },
